@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Setup: Install, Build Shared & Seed DB",
+      "type": "shell",
+      "command": "npm install && npm run build:shared && npm run prisma:generate --workspace=@cafe-qr/api && npm run prisma:push --workspace=@cafe-qr/api && npm run prisma:seed --workspace=@cafe-qr/api",
+      "problemMatcher": []
+    },
+    {
+      "label": "Test: API Integration Suite",
+      "type": "shell",
+      "command": "npm run test:api",
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: API (Port 4000)",
+      "type": "shell",
+      "command": "npm run dev:api",
+      "isBackground": true,
+      "presentation": { "group": "cafe-qr", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Web (Port 3000)",
+      "type": "shell",
+      "command": "npm run dev:web",
+      "isBackground": true,
+      "presentation": { "group": "cafe-qr", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Desktop (Port 5173)",
+      "type": "shell",
+      "command": "npm run dev:desktop",
+      "isBackground": true,
+      "presentation": { "group": "cafe-qr", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Dev: Mobile (Expo)",
+      "type": "shell",
+      "command": "npm run dev:mobile",
+      "isBackground": true,
+      "presentation": { "group": "cafe-qr", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Run All: API + Web + Desktop",
+      "dependsOn": [
+        "Dev: API (Port 4000)",
+        "Dev: Web (Port 3000)",
+        "Dev: Desktop (Port 5173)"
+      ],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    }
+  ]
+}
