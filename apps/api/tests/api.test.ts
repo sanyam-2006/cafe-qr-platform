@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, describe, it } from 'node:test';
+import { hashPassword, verifyPassword } from '../src/lib/auth';
+import { buildAnalyticsSummary } from '../src/lib/analytics';
+import { normalizeMobile } from '../src/lib/streak';
+import { createApp } from '../src/app';
+import { prisma } from '../src/lib/prisma';
+
+describe('Core utilities', () => {
+  it('hashes and verifies owner passwords with scrypt', () => {
+    const hash = hashPassword('secret-pass-99');
+    assert.equal(verifyPassword('secret-pass-99', hash), true);
+    assert.equal(verifyPassword('wrong-pass', hash), false);
+  });
+
+  it('normalizes mobile numbers cleanly', () => {
+    assert.equal(normalizeMobile('+91 98765-43210'), '9876543210');
+    assert.equal(normalizeMobile('9876543210'), '9876543210');
+  });
+
+  it('aggregates daily Cash vs Online revenue and guest counts', () => {
+    const now = new Date();
+    const summary = buildAnalyticsSummary(
+      [
+        {
+          id: '1',
+          restaurantId: 'r1',
+          tableId: 't1',
+          tableNumber: 1,
+          sessionToken: 's1',
+          customerName: 'A',
+          customerMobile: '1111111111',
+          adultsCount: 2,
+          childrenCount: 1,
+          paymentSource: 'CASH',
+          paymentStatus: 'PAID',
+          orderStatus: 'COMPLETED',
+          etaMinutes: 10,
+          etaReadyAt: null,
+          etaNote: null,
+          totalAmount: 300,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: '2',
+          restaurantId: 'r1',
+          tableId: 't2',
+          tableNumber: 2,
+          sessionToken: 's2',
+          customerName: 'B',
+          customerMobile: '2222222222',
+          adultsCount: 4,
+          childrenCount: 2,
+          paymentSource: 'ONLINE',
+          paymentStatus: 'PAID',
+          orderStatus: 'COMPLETED',
+          etaMinutes: 15,
+          etaReadyAt: null,
+          etaNote: null,
+          totalAmount: 700,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      'daily',
+    );
+
+    assert.equal(summary.totalOrders, 2);
+    assert.equal(summary.totalRevenue, 1000);
+    assert.equal(summary.cashRevenue, 300);
+    assert.equal(summary.onlineRevenue, 700);
+    assert.equal(summary.totalAdults, 6);
+    assert.equal(summary.totalChildren, 3);
+  });
+});
+
+describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () => {
+  let server: http.Server;
+  let baseUrl = '';
+  let ownerToken = '';
+  let orderId = '';
+  let sessionToken = '';
+  let menuItemId = '';
+
+  before(async () => {
+    const app = createApp();
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        if (addr && typeof addr === 'object') {
+          baseUrl = `http://127.0.0.1:${addr.port}`;
+        }
+        resolve();
+      });
+    });
+
+    // Ensure table 6 is clean before test
+    const brew = await prisma.restaurant.findUniqueOrThrow({
+      where: { restaurantCode: 'RST-1001' },
+    });
+    await prisma.diningTable.update({
+      where: { restaurantId_tableNumber: { restaurantId: brew.id, tableNumber: 6 } },
+      data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
+    });
+  });
+
+  after(async () => {
+    if (orderId) {
+      await prisma.orderItem.deleteMany({ where: { orderId } });
+      await prisma.order.deleteMany({ where: { id: orderId } });
+    }
+    const brew = await prisma.restaurant.findUnique({
+      where: { restaurantCode: 'RST-1001' },
+    });
+    if (brew) {
+      await prisma.diningTable.updateMany({
+        where: { restaurantId: brew.id, tableNumber: 6 },
+        data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
+      });
+      await prisma.customerStreak.deleteMany({
+        where: { restaurantId: brew.id, customerMobile: '9998887776' },
+      });
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await prisma.$disconnect();
+  });
+
+  it('logs in owner with Restaurant ID and runs full table lifecycle', async () => {
+    const loginRes = await fetch(`${baseUrl}/api/owner/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        restaurantCode: 'RST-1001',
+        email: 'owner@brewhaven.cafe',
+        password: 'password123',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    const loginJson = (await loginRes.json()) as { token: string };
+    ownerToken = loginJson.token;
+
+    // 1. Scan Table 6 when available
+    const scan1 = await fetch(`${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`);
+    assert.equal(scan1.status, 200);
+    const scan1Json = (await scan1.json()) as {
+      state: string;
+      items: Array<{ id: string }>;
+    };
+    assert.equal(scan1Json.state, 'AVAILABLE');
+    menuItemId = scan1Json.items[0].id;
+
+    // 2. Customer places Cash order without login
+    const orderRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Test Guest',
+          customerMobile: '9998887776',
+          adultsCount: 2,
+          childrenCount: 1,
+          paymentSource: 'CASH',
+          items: [{ menuItemId, quantity: 2 }],
+        }),
+      },
+    );
+    assert.equal(orderRes.status, 201);
+    const orderJson = (await orderRes.json()) as {
+      sessionToken: string;
+      order: { id: string; paymentSource: string; adultsCount: number; childrenCount: number };
+    };
+    sessionToken = orderJson.sessionToken;
+    orderId = orderJson.order.id;
+    assert.equal(orderJson.order.paymentSource, 'CASH');
+    assert.equal(orderJson.order.adultsCount, 2);
+    assert.equal(orderJson.order.childrenCount, 1);
+
+    // 3. Same device scans Table 6 -> resumes ACTIVE_SESSION
+    const sameDeviceScan = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+      { headers: { 'x-table-session': sessionToken } },
+    );
+    const sameDeviceJson = (await sameDeviceScan.json()) as { state: string };
+    assert.equal(sameDeviceJson.state, 'ACTIVE_SESSION');
+
+    // 4. Other device scans Table 6 -> sees RESERVED
+    const otherDeviceScan = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+    );
+    const otherDeviceJson = (await otherDeviceScan.json()) as { state: string };
+    assert.equal(otherDeviceJson.state, 'RESERVED');
+
+    // 5. Owner sends 15-minute ETA
+    const etaRes = await fetch(`${baseUrl}/api/owner/orders/${orderId}/eta`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({ etaMinutes: 15 }),
+    });
+    assert.equal(etaRes.status, 200);
+    const etaJson = (await etaRes.json()) as {
+      order: { etaMinutes: number; orderStatus: string };
+    };
+    assert.equal(etaJson.order.etaMinutes, 15);
+    assert.equal(etaJson.order.orderStatus, 'PREPARING');
+
+    // 6. Owner marks Cash Collected & frees table
+    const payRes = await fetch(`${baseUrl}/api/owner/orders/${orderId}/payment`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({ paymentStatus: 'PAID', completeAndFreeTable: true }),
+    });
+    assert.equal(payRes.status, 200);
+    const payJson = (await payRes.json()) as { table: { status: string } };
+    assert.equal(payJson.table.status, 'AVAILABLE');
+
+    // 7. New customer scanning Table 6 sees AVAILABLE again
+    const freshScan = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+    );
+    const freshJson = (await freshScan.json()) as { state: string };
+    assert.equal(freshJson.state, 'AVAILABLE');
+  });
+});

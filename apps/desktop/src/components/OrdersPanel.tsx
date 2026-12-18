@@ -1,0 +1,314 @@
+import { useState } from 'react';
+import {
+  formatCurrency,
+  type OrderDTO,
+  type OrderStatus,
+  type RestaurantBranding,
+} from '@cafe-qr/shared';
+import { CheckCircle2, Clock, CreditCard, Users, Wallet } from 'lucide-react';
+
+interface OrdersPanelProps {
+  restaurant: RestaurantBranding;
+  orders: OrderDTO[];
+  onSendEta: (orderId: string, minutes: number) => Promise<void>;
+  onUpdateStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  onMarkPaidAndFree: (orderId: string) => Promise<void>;
+}
+
+export function OrdersPanel({
+  restaurant,
+  orders,
+  onSendEta,
+  onUpdateStatus,
+  onMarkPaidAndFree,
+}: OrdersPanelProps) {
+  const [customMins, setCustomMins] = useState<Record<string, string>>({});
+
+  return (
+    <div style={{ display: 'grid', gap: 14 }}>
+      {orders.length === 0 && (
+        <div style={cardStyle}>
+          <p style={{ margin: 0, color: '#78716c', fontSize: 14 }}>
+            No orders yet. When a customer scans a table QR, orders appear here
+            instantly with sound + OS notification.
+          </p>
+        </div>
+      )}
+
+      {orders.map((order) => {
+        const isCash = order.paymentSource === 'CASH';
+        const isPendingPay = order.paymentStatus === 'PENDING';
+        return (
+          <div
+            key={order.id}
+            style={{
+              ...cardStyle,
+              borderLeft: `6px solid ${
+                order.orderStatus === 'NEW'
+                  ? '#ea580c'
+                  : order.orderStatus === 'COMPLETED'
+                    ? '#16a34a'
+                    : '#f59e0b'
+              }`,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                gap: 12,
+                paddingBottom: 12,
+                borderBottom: '1px solid #f5f5f4',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span
+                    style={{
+                      background: restaurant.primaryColor,
+                      color: '#fff',
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 800,
+                    }}
+                  >
+                    Table #{order.tableNumber}
+                  </span>
+                  <span
+                    style={{
+                      background: '#f5f5f4',
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {order.orderStatus}
+                  </span>
+                  {order.etaMinutes && (
+                    <span
+                      style={{
+                        background: '#fef3c7',
+                        color: '#92400e',
+                        padding: '4px 10px',
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <Clock size={12} /> ETA {order.etaMinutes} min
+                    </span>
+                  )}
+                </div>
+
+                <h3 style={{ margin: '8px 0 2px', fontSize: 16, fontWeight: 800 }}>
+                  {order.customerName} • {order.customerMobile}
+                </h3>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: 12,
+                    color: '#57534e',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Users size={13} /> Adults: <strong>{order.adultsCount}</strong>,
+                  Children: <strong>{order.childrenCount}</strong>
+                </p>
+              </div>
+
+              <div style={{ textAlign: 'right' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '5px 12px',
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: 800,
+                    background: isCash ? '#fef3c7' : '#dcfce7',
+                    color: isCash ? '#92400e' : '#166534',
+                  }}
+                >
+                  {isCash ? <Wallet size={13} /> : <CreditCard size={13} />}
+                  {isCash
+                    ? isPendingPay
+                      ? 'CASH • COLLECT AT TABLE'
+                      : 'CASH • PAID'
+                    : 'ONLINE • PAID'}
+                </span>
+                <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 900 }}>
+                  {formatCurrency(order.totalAmount, restaurant.currencySymbol)}
+                </p>
+              </div>
+            </div>
+
+            {/* Items */}
+            <div style={{ margin: '10px 0', display: 'grid', gap: 4 }}>
+              {order.items.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: 13,
+                  }}
+                >
+                  <span>
+                    {item.quantity} × {item.name}
+                  </span>
+                  <strong>
+                    {formatCurrency(
+                      item.quantity * item.unitPrice,
+                      restaurant.currencySymbol,
+                    )}
+                  </strong>
+                </div>
+              ))}
+            </div>
+
+            {/* Owner Actions: Send ETA + Status + Cash Collect */}
+            {order.orderStatus !== 'COMPLETED' && order.orderStatus !== 'CANCELLED' && (
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTop: '1px solid #f5f5f4',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
+                    Send Prep ETA:
+                  </span>
+                  {[10, 15, 20, 30].map((mins) => (
+                    <button
+                      key={mins}
+                      onClick={() => void onSendEta(order.id, mins)}
+                      style={etaBtnStyle}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={180}
+                    placeholder="min"
+                    value={customMins[order.id] ?? ''}
+                    onChange={(e) =>
+                      setCustomMins((prev) => ({
+                        ...prev,
+                        [order.id]: e.target.value,
+                      }))
+                    }
+                    style={{
+                      width: 56,
+                      padding: '5px 8px',
+                      borderRadius: 8,
+                      border: '1px solid #d6d3d1',
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    onClick={() => {
+                      const val = Number(customMins[order.id]);
+                      if (val >= 1) void onSendEta(order.id, val);
+                    }}
+                    style={etaBtnStyle}
+                  >
+                    Send
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {order.orderStatus !== 'READY' && (
+                    <button
+                      onClick={() => void onUpdateStatus(order.id, 'READY')}
+                      style={secondaryActionStyle}
+                    >
+                      Mark Ready
+                    </button>
+                  )}
+
+                  {isPendingPay ? (
+                    <button
+                      onClick={() => void onMarkPaidAndFree(order.id)}
+                      style={primaryActionStyle}
+                    >
+                      <CheckCircle2 size={14} />
+                      Cash Collected & Free Table
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void onUpdateStatus(order.id, 'COMPLETED')}
+                      style={primaryActionStyle}
+                    >
+                      <CheckCircle2 size={14} />
+                      Complete & Free Table
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const cardStyle: React.CSSProperties = {
+  background: '#ffffff',
+  borderRadius: 16,
+  padding: 18,
+  border: '1px solid #e7e5e4',
+  boxShadow: '0 2px 10px rgba(0,0,0,0.03)',
+};
+
+const etaBtnStyle: React.CSSProperties = {
+  padding: '5px 10px',
+  borderRadius: 8,
+  border: '1px solid #f59e0b',
+  background: '#fffbeb',
+  color: '#92400e',
+  fontWeight: 700,
+  fontSize: 12,
+  cursor: 'pointer',
+};
+
+const secondaryActionStyle: React.CSSProperties = {
+  padding: '7px 12px',
+  borderRadius: 10,
+  border: '1px solid #d6d3d1',
+  background: '#ffffff',
+  fontWeight: 700,
+  fontSize: 12,
+  cursor: 'pointer',
+};
+
+const primaryActionStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  padding: '7px 14px',
+  borderRadius: 10,
+  border: 'none',
+  background: '#16a34a',
+  color: '#ffffff',
+  fontWeight: 800,
+  fontSize: 12,
+  cursor: 'pointer',
+};

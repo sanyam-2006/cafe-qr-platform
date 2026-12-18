@@ -1,0 +1,597 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import {
+  formatCurrency,
+  SOCKET_EVENTS,
+  type AnalyticsPeriod,
+  type AnalyticsSummaryDTO,
+  type CustomerStreakDTO,
+  type DiningTableDTO,
+  type MenuItemDTO,
+  type OrderDTO,
+  type RestaurantBranding,
+} from '@cafe-qr/shared';
+import { io } from 'socket.io-client';
+import { loginMobileOwner, mobileApi } from './src/lib/api';
+import {
+  registerForPushToken,
+  showLocalOrderNotification,
+} from './src/lib/notifications';
+
+type MobileTab = 'orders' | 'menu' | 'analytics' | 'streaks';
+
+export default function App() {
+  const [baseUrl, setBaseUrl] = useState('http://localhost:4000');
+  const [restaurantCode, setRestaurantCode] = useState('RST-1001');
+  const [email, setEmail] = useState('owner@brewhaven.cafe');
+  const [password, setPassword] = useState('password123');
+
+  const [session, setSession] = useState<{
+    token: string;
+    restaurant: RestaurantBranding;
+    ownerName: string;
+  } | null>(null);
+
+  const [tab, setTab] = useState<MobileTab>('orders');
+  const [orders, setOrders] = useState<OrderDTO[]>([]);
+  const [tables, setTables] = useState<DiningTableDTO[]>([]);
+  const [items, setItems] = useState<MenuItemDTO[]>([]);
+  const [period, setPeriod] = useState<AnalyticsPeriod>('daily');
+  const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
+  const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
+
+  const loadAll = useCallback(
+    async (token: string, activePeriod: AnalyticsPeriod) => {
+      const [o, t, m, a, s] = await Promise.all([
+        mobileApi.getOrders(baseUrl, token),
+        mobileApi.getTables(baseUrl, token),
+        mobileApi.getMenu(baseUrl, token),
+        mobileApi.getAnalytics(baseUrl, token, activePeriod),
+        mobileApi.getStreaks(baseUrl, token),
+      ]);
+      setOrders(o.orders);
+      setTables(t.tables);
+      setItems(m.items);
+      setAnalytics(a);
+      setStreaks(s.streaks);
+    },
+    [baseUrl],
+  );
+
+  useEffect(() => {
+    if (!session) return;
+    void loadAll(session.token, period);
+  }, [session, period, loadAll]);
+
+  useEffect(() => {
+    if (!session) return;
+
+    void registerForPushToken().then((pushToken) => {
+      if (pushToken) {
+        void mobileApi.registerDevice(baseUrl, session.token, pushToken);
+      }
+    });
+
+    const socket = io(baseUrl, { transports: ['websocket', 'polling'] });
+    socket.on('connect', () => {
+      socket.emit(SOCKET_EVENTS.JOIN_RESTAURANT, session.restaurant.id);
+    });
+
+    socket.on(SOCKET_EVENTS.ORDER_CREATED, (newOrder: OrderDTO) => {
+      setOrders((prev) => [newOrder, ...prev.filter((o) => o.id !== newOrder.id)]);
+      const title = `New Order — Table #${newOrder.tableNumber}`;
+      const body = `${newOrder.customerName} (${newOrder.adultsCount}A, ${newOrder.childrenCount}C) • ${newOrder.paymentSource}`;
+      void showLocalOrderNotification(title, body);
+      void mobileApi
+        .getAnalytics(baseUrl, session.token, period)
+        .then(setAnalytics);
+    });
+
+    socket.on(SOCKET_EVENTS.ORDER_UPDATED, (updated: OrderDTO) => {
+      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+    });
+
+    socket.on(SOCKET_EVENTS.TABLE_UPDATED, (updatedTable: DiningTableDTO) => {
+      setTables((prev) =>
+        prev.map((t) => (t.id === updatedTable.id ? updatedTable : t)),
+      );
+    });
+
+    socket.on(SOCKET_EVENTS.STREAK_UPDATED, () => {
+      void mobileApi
+        .getStreaks(baseUrl, session.token)
+        .then((res) => setStreaks(res.streaks));
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [baseUrl, session, period]);
+
+  async function handleLogin() {
+    try {
+      const res = await loginMobileOwner(baseUrl.trim(), {
+        restaurantCode: restaurantCode.trim().toUpperCase(),
+        email: email.trim(),
+        password,
+      });
+      setSession({
+        token: res.token,
+        restaurant: res.restaurant,
+        ownerName: res.owner.name,
+      });
+    } catch (err) {
+      Alert.alert(
+        'Sign In Failed',
+        err instanceof Error ? err.message : 'Check Restaurant ID & credentials',
+      );
+    }
+  }
+
+  if (!session) {
+    return (
+      <SafeAreaView style={styles.loginContainer}>
+        <StatusBar style="light" />
+        <View style={styles.loginCard}>
+          <Text style={styles.title}>CafeQR Owner Mobile</Text>
+          <Text style={styles.subtitle}>
+            Sign in with your Restaurant ID for instant mobile order alerts
+          </Text>
+
+          <Text style={styles.label}>API Server URL (Use LAN IP on real phone)</Text>
+          <TextInput
+            value={baseUrl}
+            onChangeText={setBaseUrl}
+            style={styles.input}
+            autoCapitalize="none"
+          />
+
+          <Text style={styles.label}>Restaurant ID</Text>
+          <TextInput
+            value={restaurantCode}
+            onChangeText={(v) => setRestaurantCode(v.toUpperCase())}
+            style={styles.input}
+            autoCapitalize="characters"
+          />
+
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            value={email}
+            onChangeText={setEmail}
+            style={styles.input}
+            autoCapitalize="none"
+          />
+
+          <Text style={styles.label}>Password</Text>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            style={styles.input}
+          />
+
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => void handleLogin()}>
+            <Text style={styles.primaryBtnText}>Connect Mobile App</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const { restaurant, token } = session;
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <StatusBar style="light" />
+      <View style={[styles.header, { backgroundColor: restaurant.primaryColor }]}>
+        <View>
+          <Text style={styles.headerTitle}>{restaurant.name}</Text>
+          <Text style={styles.headerSub}>
+            Mobile App • ID: {restaurant.restaurantCode}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={() => setSession(null)} style={styles.logoutBtn}>
+          <Text style={styles.logoutText}>Switch</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.tabBar}>
+        {(
+          [
+            ['orders', 'Orders'],
+            ['menu', 'Menu'],
+            ['analytics', 'Dashboard'],
+            ['streaks', 'Streaks'],
+          ] as Array<[MobileTab, string]>
+        ).map(([key, label]) => (
+          <TouchableOpacity
+            key={key}
+            onPress={() => setTab(key)}
+            style={[styles.tabBtn, tab === key && styles.tabBtnActive]}
+          >
+            <Text
+              style={[styles.tabText, tab === key && styles.tabTextActive]}
+            >
+              {label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView contentContainerStyle={styles.scrollBody}>
+        {tab === 'orders' &&
+          orders.map((order) => (
+            <View key={order.id} style={styles.card}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.badgeDark}>Table #{order.tableNumber}</Text>
+                <Text
+                  style={
+                    order.paymentSource === 'CASH'
+                      ? styles.badgeCash
+                      : styles.badgeOnline
+                  }
+                >
+                  {order.paymentSource === 'CASH'
+                    ? order.paymentStatus === 'PAID'
+                      ? 'CASH PAID'
+                      : 'CASH (COLLECT)'
+                    : 'ONLINE PAID'}
+                </Text>
+              </View>
+
+              <Text style={styles.cardTitle}>
+                {order.customerName} • {order.customerMobile}
+              </Text>
+              <Text style={styles.mutedText}>
+                Adults: {order.adultsCount} • Children: {order.childrenCount} •{' '}
+                {order.orderStatus}
+                {order.etaMinutes ? ` • ETA ${order.etaMinutes}m` : ''}
+              </Text>
+
+              <View style={styles.divider} />
+              {order.items.map((item) => (
+                <Text key={item.id} style={styles.itemLine}>
+                  {item.quantity} × {item.name} —{' '}
+                  {formatCurrency(
+                    item.unitPrice * item.quantity,
+                    restaurant.currencySymbol,
+                  )}
+                </Text>
+              ))}
+              <Text style={styles.totalLine}>
+                Total: {formatCurrency(order.totalAmount, restaurant.currencySymbol)}
+              </Text>
+
+              {order.orderStatus !== 'COMPLETED' && (
+                <>
+                  <View style={styles.etaRow}>
+                    {[10, 15, 20, 30].map((mins) => (
+                      <TouchableOpacity
+                        key={mins}
+                        style={styles.etaChip}
+                        onPress={() =>
+                          void mobileApi
+                            .sendEta(baseUrl, token, order.id, mins)
+                            .then((res) =>
+                              setOrders((prev) =>
+                                prev.map((o) =>
+                                  o.id === order.id ? res.order : o,
+                                ),
+                              ),
+                            )
+                        }
+                      >
+                        <Text style={styles.etaChipText}>ETA {mins}m</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.greenBtn}
+                    onPress={() => {
+                      const action =
+                        order.paymentStatus === 'PENDING'
+                          ? mobileApi.markCashPaid(baseUrl, token, order.id)
+                          : mobileApi.updateStatus(
+                              baseUrl,
+                              token,
+                              order.id,
+                              'COMPLETED',
+                            );
+                      void action.then((res) =>
+                        setOrders((prev) =>
+                          prev.map((o) => (o.id === order.id ? res.order : o)),
+                        ),
+                      );
+                    }}
+                  >
+                    <Text style={styles.greenBtnText}>
+                      {order.paymentStatus === 'PENDING'
+                        ? 'Cash Collected & Free Table'
+                        : 'Complete & Free Table'}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          ))}
+
+        {tab === 'menu' &&
+          items.map((item) => (
+            <View key={item.id} style={[styles.card, styles.rowBetween]}>
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={styles.cardTitle}>{item.name}</Text>
+                <Text style={styles.mutedText}>
+                  {formatCurrency(item.price, restaurant.currencySymbol)}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={item.inStock ? styles.badgeOnline : styles.badgeCash}
+                onPress={() =>
+                  void mobileApi
+                    .toggleStock(baseUrl, token, item.id, !item.inStock)
+                    .then((res) =>
+                      setItems((prev) =>
+                        prev.map((m) => (m.id === item.id ? res.item : m)),
+                      ),
+                    )
+                }
+              >
+                <Text style={styles.stockText}>
+                  {item.inStock ? 'In Stock' : 'Out of Stock'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+
+        {tab === 'analytics' && (
+          <View style={{ gap: 12 }}>
+            <View style={styles.etaRow}>
+              {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                <TouchableOpacity
+                  key={p}
+                  onPress={() => setPeriod(p)}
+                  style={[styles.tabBtn, period === p && styles.tabBtnActive]}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      period === p && styles.tabTextActive,
+                    ]}
+                  >
+                    {p.toUpperCase()}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {analytics && (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>
+                  Revenue:{' '}
+                  {formatCurrency(
+                    analytics.totalRevenue,
+                    restaurant.currencySymbol,
+                  )}
+                </Text>
+                <Text style={styles.itemLine}>
+                  Orders: {analytics.totalOrders}
+                </Text>
+                <Text style={styles.itemLine}>
+                  Cash:{' '}
+                  {formatCurrency(
+                    analytics.cashRevenue,
+                    restaurant.currencySymbol,
+                  )}{' '}
+                  ({analytics.cashOrders})
+                </Text>
+                <Text style={styles.itemLine}>
+                  Online:{' '}
+                  {formatCurrency(
+                    analytics.onlineRevenue,
+                    restaurant.currencySymbol,
+                  )}{' '}
+                  ({analytics.onlineOrders})
+                </Text>
+                <Text style={styles.itemLine}>
+                  Guests: {analytics.totalAdults} Adults,{' '}
+                  {analytics.totalChildren} Children
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {tab === 'streaks' && (
+          <View style={{ gap: 12 }}>
+            <Text style={styles.sectionTitle}>Top Regular Customer Streak</Text>
+            {streaks.map((s, idx) => (
+              <View key={s.id} style={[styles.card, styles.rowBetween]}>
+                <View>
+                  <Text style={styles.cardTitle}>
+                    #{idx + 1} {s.displayName}
+                  </Text>
+                  <Text style={styles.mutedText}>
+                    {s.customerMobile || s.maskedMobile} • {s.totalVisits} visits
+                  </Text>
+                </View>
+                <Text style={styles.badgeCash}>{s.currentStreak}d streak</Text>
+              </View>
+            ))}
+
+            <Text style={styles.sectionTitle}>Tables Status</Text>
+            {tables.map((t) => (
+              <View key={t.id} style={[styles.card, styles.rowBetween]}>
+                <Text style={styles.cardTitle}>
+                  Table #{t.tableNumber} ({t.status})
+                </Text>
+                {t.status === 'RESERVED' && (
+                  <TouchableOpacity
+                    style={styles.etaChip}
+                    onPress={() =>
+                      void mobileApi
+                        .freeTable(baseUrl, token, t.id)
+                        .then((res) =>
+                          setTables((prev) =>
+                            prev.map((x) => (x.id === t.id ? res.table : x)),
+                          ),
+                        )
+                    }
+                  >
+                    <Text style={styles.etaChipText}>Free Table</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  loginContainer: {
+    flex: 1,
+    backgroundColor: '#1c1917',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  loginCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 22,
+  },
+  title: { fontSize: 22, fontWeight: '800', color: '#1c1917' },
+  subtitle: { fontSize: 13, color: '#78716c', marginTop: 4, marginBottom: 14 },
+  label: { fontSize: 12, fontWeight: '700', color: '#44403c', marginTop: 10 },
+  input: {
+    borderWidth: 1,
+    borderColor: '#d6d3d1',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 4,
+    fontSize: 14,
+  },
+  primaryBtn: {
+    backgroundColor: '#7c2d12',
+    borderRadius: 12,
+    padding: 14,
+    alignItems: 'center',
+    marginTop: 18,
+  },
+  primaryBtnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  container: { flex: 1, backgroundColor: '#f5f5f4' },
+  header: {
+    padding: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  headerTitle: { color: '#fff', fontSize: 18, fontWeight: '800' },
+  headerSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12 },
+  logoutBtn: {
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.35)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  logoutText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    padding: 8,
+    gap: 6,
+    borderBottomWidth: 1,
+    borderColor: '#e7e5e4',
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#f5f5f4',
+    alignItems: 'center',
+  },
+  tabBtnActive: { backgroundColor: '#1c1917' },
+  tabText: { fontSize: 12, fontWeight: '700', color: '#44403c' },
+  tabTextActive: { color: '#fff' },
+  scrollBody: { padding: 14, gap: 12 },
+  card: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e7e5e4',
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  badgeDark: {
+    backgroundColor: '#1c1917',
+    color: '#fff',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    fontSize: 12,
+    fontWeight: '800',
+    overflow: 'hidden',
+  },
+  badgeCash: {
+    backgroundColor: '#fef3c7',
+    color: '#92400e',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    fontSize: 11,
+    fontWeight: '800',
+    overflow: 'hidden',
+  },
+  badgeOnline: {
+    backgroundColor: '#dcfce7',
+    color: '#166534',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    fontSize: 11,
+    fontWeight: '800',
+    overflow: 'hidden',
+  },
+  cardTitle: { fontSize: 15, fontWeight: '800', color: '#1c1917', marginTop: 6 },
+  mutedText: { fontSize: 12, color: '#78716c', marginTop: 2 },
+  divider: { height: 1, backgroundColor: '#f5f5f4', marginVertical: 8 },
+  itemLine: { fontSize: 13, color: '#44403c', marginBottom: 2 },
+  totalLine: { fontSize: 15, fontWeight: '800', marginTop: 6 },
+  etaRow: { flexDirection: 'row', gap: 6, marginTop: 10, flexWrap: 'wrap' },
+  etaChip: {
+    backgroundColor: '#fffbeb',
+    borderColor: '#f59e0b',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  etaChipText: { color: '#92400e', fontWeight: '700', fontSize: 12 },
+  greenBtn: {
+    backgroundColor: '#16a34a',
+    borderRadius: 10,
+    padding: 10,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  greenBtnText: { color: '#fff', fontWeight: '800', fontSize: 13 },
+  stockText: { fontSize: 12, fontWeight: '700' },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#1c1917' },
+});

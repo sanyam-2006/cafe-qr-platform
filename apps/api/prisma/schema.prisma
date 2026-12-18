@@ -1,0 +1,146 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Restaurant {
+  id             String           @id @default(cuid())
+  restaurantCode String           @unique
+  slug           String           @unique
+  name           String
+  tagline        String           @default("Freshly crafted for your table")
+  primaryColor   String           @default("#7c2d12")
+  accentColor    String           @default("#f59e0b")
+  currencySymbol String           @default("₹")
+  logoText       String           @default("CF")
+  address        String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  owners         OwnerUser[]
+  tables         DiningTable[]
+  categories     MenuCategory[]
+  menuItems      MenuItem[]
+  orders         Order[]
+  streaks        CustomerStreak[]
+  pushDevices    PushDevice[]
+}
+
+model OwnerUser {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  email        String
+  passwordHash String
+  createdAt    DateTime   @default(now())
+
+  @@unique([restaurantId, email])
+}
+
+model PushDevice {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  platform     String
+  token        String
+  deviceLabel  String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([restaurantId, token])
+}
+
+model DiningTable {
+  id                 String     @id @default(cuid())
+  restaurantId       String
+  restaurant         Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tableNumber        Int
+  label              String
+  status             String     @default("AVAILABLE")
+  activeSessionToken String?
+  activeOrderId      String?
+  orders             Order[]
+
+  @@unique([restaurantId, tableNumber])
+}
+
+model MenuCategory {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name         String
+  sortOrder    Int        @default(0)
+  items        MenuItem[]
+}
+
+model MenuItem {
+  id           String       @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  categoryId   String
+  category     MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  name         String
+  description  String       @default("")
+  price        Float
+  isVeg        Boolean      @default(true)
+  inStock      Boolean      @default(true)
+  imageUrl     String?
+  orderItems   OrderItem[]
+}
+
+model Order {
+  id             String      @id @default(cuid())
+  restaurantId   String
+  restaurant     Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tableId        String
+  table          DiningTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableNumber    Int
+  sessionToken   String
+  customerName   String
+  customerMobile String
+  adultsCount    Int
+  childrenCount  Int         @default(0)
+  paymentSource  String
+  paymentStatus  String      @default("PENDING")
+  orderStatus    String      @default("NEW")
+  etaMinutes     Int?
+  etaReadyAt     DateTime?
+  etaNote        String?
+  totalAmount    Float
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  items          OrderItem[]
+
+  @@index([restaurantId, createdAt])
+  @@index([restaurantId, orderStatus])
+}
+
+model OrderItem {
+  id         String   @id @default(cuid())
+  orderId    String
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId String
+  menuItem   MenuItem @relation(fields: [menuItemId], references: [id])
+  name       String
+  quantity   Int
+  unitPrice  Float
+}
+
+model CustomerStreak {
+  id             String     @id @default(cuid())
+  restaurantId   String
+  restaurant     Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  customerMobile String
+  displayName    String
+  currentStreak  Int        @default(1)
+  bestStreak     Int        @default(1)
+  totalVisits    Int        @default(1)
+  lastVisitDate  DateTime   @default(now())
+
+  @@unique([restaurantId, customerMobile])
+  @@index([restaurantId, currentStreak, totalVisits])
+}

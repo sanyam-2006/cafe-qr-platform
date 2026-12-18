@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "CafeQR Owner",
+    "slug": "cafe-qr-owner",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios", "android"],
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "sounds": []
+        }
+      ]
+    ]
+  }
+}
