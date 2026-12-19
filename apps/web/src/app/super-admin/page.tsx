@@ -57,6 +57,7 @@ export default function SuperAdminPage() {
   const [ownerPassword, setOwnerPassword] = useState('password123');
   const [ownerUpiId, setOwnerUpiId] = useState('');
   const [ownerUpiQrUrl, setOwnerUpiQrUrl] = useState('');
+  const [ownerUpiQrPreview, setOwnerUpiQrPreview] = useState('');
 
   const loadRestaurants = useCallback(async () => {
     try {
@@ -150,6 +151,7 @@ export default function SuperAdminPage() {
     setOwnerEmail('');
     setOwnerUpiId('');
     setOwnerUpiQrUrl('');
+    setOwnerUpiQrPreview('');
     await loadRestaurants();
   }
 
@@ -387,30 +389,62 @@ export default function SuperAdminPage() {
                     <input
                       type="file"
                       accept="image/*"
-                      onChange={(e) => {
+                      onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          if (typeof reader.result === 'string') {
-                            setOwnerUpiQrUrl(reader.result);
+                        const dataUrl = await new Promise<string>((resolve) => {
+                          const reader = new FileReader();
+                          reader.onload = () =>
+                            resolve(typeof reader.result === 'string' ? reader.result : '');
+                          reader.readAsDataURL(file);
+                        });
+                        if (!dataUrl) return;
+                        setOwnerUpiQrPreview(dataUrl);
+
+                        let resolvedPayload = dataUrl;
+                        try {
+                          const Detector = (
+                            window as unknown as {
+                              BarcodeDetector?: new (opts: { formats: string[] }) => {
+                                detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
+                              };
+                            }
+                          ).BarcodeDetector;
+                          if (Detector) {
+                            const bitmap = await createImageBitmap(file);
+                            const barcodes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
+                            const raw = barcodes.find((b) =>
+                              b.rawValue?.trim().toLowerCase().startsWith('upi://pay'),
+                            )?.rawValue;
+                            if (raw) {
+                              resolvedPayload = raw.trim();
+                              const qIdx = raw.indexOf('?');
+                              const pa =
+                                qIdx >= 0 ? new URLSearchParams(raw.slice(qIdx + 1)).get('pa') : null;
+                              if (pa) setOwnerUpiId(pa);
+                            }
                           }
-                        };
-                        reader.readAsDataURL(file);
+                        } catch {
+                          // Fall back to image data URL if BarcodeDetector is unavailable
+                        }
+                        setOwnerUpiQrUrl(resolvedPayload);
                       }}
                       className="mt-1 block text-xs text-stone-600"
                     />
                   </label>
-                  {ownerUpiQrUrl && (
+                  {(ownerUpiQrPreview || ownerUpiQrUrl) && (
                     <div className="flex items-center gap-2">
                       <img
-                        src={ownerUpiQrUrl}
+                        src={ownerUpiQrPreview || ownerUpiQrUrl}
                         alt="Owner UPI QR Preview"
                         className="h-12 w-12 rounded-lg border border-stone-300 bg-white object-contain p-0.5"
                       />
                       <button
                         type="button"
-                        onClick={() => setOwnerUpiQrUrl('')}
+                        onClick={() => {
+                          setOwnerUpiQrUrl('');
+                          setOwnerUpiQrPreview('');
+                        }}
                         className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700"
                       >
                         Clear QR

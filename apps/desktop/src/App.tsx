@@ -81,6 +81,7 @@ export function App() {
   const [payoutOpen, setPayoutOpen] = useState(false);
   const [upiInput, setUpiInput] = useState('');
   const [upiQrUrlInput, setUpiQrUrlInput] = useState('');
+  const [upiQrPreviewSrc, setUpiQrPreviewSrc] = useState('');
   const [payoutSavedMsg, setPayoutSavedMsg] = useState<string | null>(null);
 
   const refreshAll = useCallback(
@@ -255,8 +256,14 @@ export function App() {
 
           <button
             onClick={() => {
+              const savedQr = restaurant.ownerUpiQrUrl || '';
               setUpiInput(restaurant.ownerUpiId || '');
-              setUpiQrUrlInput(restaurant.ownerUpiQrUrl || '');
+              setUpiQrUrlInput(savedQr);
+              setUpiQrPreviewSrc(
+                savedQr.startsWith('upi://pay')
+                  ? `${API_BASE_URL}/api/public/restaurants/${encodeURIComponent(restaurant.slug)}/upi-qr.png?t=${Date.now()}`
+                  : savedQr,
+              );
               setPayoutSavedMsg(null);
               setPayoutOpen(true);
             }}
@@ -343,37 +350,75 @@ export function App() {
                 <input
                   type="file"
                   accept="image/*"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      if (typeof reader.result === 'string') {
-                        setUpiQrUrlInput(reader.result);
+                    const dataUrl = await new Promise<string>((resolve) => {
+                      const reader = new FileReader();
+                      reader.onload = () =>
+                        resolve(typeof reader.result === 'string' ? reader.result : '');
+                      reader.readAsDataURL(file);
+                    });
+                    if (!dataUrl) return;
+                    setUpiQrPreviewSrc(dataUrl);
+
+                    let resolvedPayload = dataUrl;
+                    try {
+                      const Detector = (
+                        window as unknown as {
+                          BarcodeDetector?: new (opts: { formats: string[] }) => {
+                            detect: (src: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
+                          };
+                        }
+                      ).BarcodeDetector;
+                      if (Detector) {
+                        const bitmap = await createImageBitmap(file);
+                        const barcodes = await new Detector({ formats: ['qr_code'] }).detect(bitmap);
+                        const raw = barcodes.find((b) =>
+                          b.rawValue?.trim().toLowerCase().startsWith('upi://pay'),
+                        )?.rawValue;
+                        if (raw) {
+                          resolvedPayload = raw.trim();
+                          const qIdx = raw.indexOf('?');
+                          const pa = qIdx >= 0 ? new URLSearchParams(raw.slice(qIdx + 1)).get('pa') : null;
+                          if (pa) setUpiInput(pa);
+                        }
                       }
-                    };
-                    reader.readAsDataURL(file);
+                    } catch {
+                      // Fall back to image data URL if BarcodeDetector is unavailable
+                    }
+                    setUpiQrUrlInput(resolvedPayload);
                   }}
                   style={{ fontSize: 12 }}
                 />
-                {upiQrUrlInput ? (
+                {upiQrPreviewSrc || upiQrUrlInput ? (
                   <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
                     <img
-                      src={upiQrUrlInput}
+                      src={upiQrPreviewSrc || upiQrUrlInput}
                       alt="Owner UPI QR"
                       style={{ width: 84, height: 84, objectFit: 'contain', borderRadius: 8, border: '1px solid #d6d3d1', background: '#fff' }}
                     />
-                    <button
-                      type="button"
-                      onClick={() => setUpiQrUrlInput('')}
-                      style={miniBtnStyle}
-                    >
-                      Remove QR
-                    </button>
+                    <div style={{ display: 'grid', gap: 4 }}>
+                      {upiQrUrlInput.startsWith('upi://pay') && (
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#166534' }}>
+                          QR decoded! Order total will be embedded automatically.
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUpiQrUrlInput('');
+                          setUpiQrPreviewSrc('');
+                        }}
+                        style={miniBtnStyle}
+                      >
+                        Remove QR
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <p style={{ margin: '6px 0 0', fontSize: 11, color: '#78716c' }}>
-                    If no custom QR is uploaded, a scannable QR is auto-generated from your UPI ID.
+                    Upload your UPI QR or enter UPI ID — customers get a scannable QR with the exact ₹ total.
                   </p>
                 )}
               </div>

@@ -371,21 +371,29 @@ export default function App() {
                 autoCapitalize="none"
                 style={styles.input}
               />
-              {upiQrUrlInput.trim() ? (
+              {(upiQrUrlInput.trim() || upiInput.trim()) ? (
                 <View style={{ alignItems: 'center', marginVertical: 8 }}>
                   <Image
-                    source={{ uri: upiQrUrlInput.trim() }}
+                    source={{
+                      uri:
+                        upiQrUrlInput.trim() &&
+                        !upiQrUrlInput.trim().startsWith('upi://pay')
+                          ? upiQrUrlInput.trim()
+                          : `${baseUrl}/api/public/restaurants/${encodeURIComponent(restaurant.slug)}/upi-qr.png?t=${Date.now()}`,
+                    }}
                     style={{ width: 130, height: 130, borderRadius: 10 }}
                     resizeMode="contain"
                   />
-                  <TouchableOpacity
-                    onPress={() => setUpiQrUrlInput('')}
-                    style={{ marginTop: 6 }}
-                  >
-                    <Text style={{ color: '#b91c1c', fontWeight: '700', fontSize: 12 }}>
-                      Clear Custom QR
-                    </Text>
-                  </TouchableOpacity>
+                  {upiQrUrlInput.trim() ? (
+                    <TouchableOpacity
+                      onPress={() => setUpiQrUrlInput('')}
+                      style={{ marginTop: 6 }}
+                    >
+                      <Text style={{ color: '#b91c1c', fontWeight: '700', fontSize: 12 }}>
+                        Clear Custom QR
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ) : null}
               <TouchableOpacity

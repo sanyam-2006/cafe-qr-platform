@@ -69,6 +69,7 @@ export interface RazorpayInitResponse {
   restaurantName: string;
   ownerUpiId?: string | null;
   upiQrDataUrl?: string | null;
+  upiIntentUrl?: string | null;
 }
 
 export async function createRazorpayUpiOrder(

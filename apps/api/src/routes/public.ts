@@ -174,6 +174,86 @@ publicRouter.get(
   },
 );
 
+function buildDynamicUpiUri(params: {
+  ownerUpiId?: string | null;
+  ownerUpiQrUrl?: string | null;
+  restaurantName: string;
+  tableNumber?: number;
+  totalAmount?: number;
+}): string | null {
+  const cleanName = params.restaurantName.replace(/[#&=?+]/g, ' ').trim();
+  const cleanNote = params.tableNumber
+    ? `Order at ${cleanName} Table ${params.tableNumber}`
+    : `Payment to ${cleanName}`;
+
+  if (
+    params.ownerUpiQrUrl &&
+    params.ownerUpiQrUrl.trim().toLowerCase().startsWith('upi://pay')
+  ) {
+    const raw = params.ownerUpiQrUrl.trim();
+    const qIndex = raw.indexOf('?');
+    const search = qIndex >= 0 ? new URLSearchParams(raw.slice(qIndex + 1)) : new URLSearchParams();
+    search.delete('sign');
+    if (params.ownerUpiId && !search.get('pa')) {
+      search.set('pa', params.ownerUpiId);
+    }
+    if (!search.get('pn')) {
+      search.set('pn', cleanName);
+    }
+    if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
+      search.set('am', params.totalAmount.toFixed(2));
+    }
+    search.set('cu', 'INR');
+    search.set('tn', cleanNote);
+
+    const pairs: string[] = [];
+    search.forEach((value, key) => {
+      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+    });
+    return `upi://pay?${pairs.join('&')}`;
+  }
+
+  if (!params.ownerUpiId) return null;
+
+  const entries: Array<[string, string]> = [
+    ['pa', params.ownerUpiId.trim()],
+    ['pn', cleanName],
+  ];
+  if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
+    entries.push(['am', params.totalAmount.toFixed(2)]);
+  }
+  entries.push(['cu', 'INR'], ['tn', cleanNote]);
+
+  return `upi://pay?${entries
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')}`;
+}
+
+publicRouter.get('/restaurants/:slug/upi-qr.png', async (req, res) => {
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { slug: req.params.slug },
+  });
+  if (!restaurant) {
+    res.status(404).end();
+    return;
+  }
+
+  const uri = buildDynamicUpiUri({
+    ownerUpiId: restaurant.ownerUpiId,
+    ownerUpiQrUrl: restaurant.ownerUpiQrUrl,
+    restaurantName: restaurant.name,
+  });
+  if (!uri) {
+    res.status(404).end();
+    return;
+  }
+
+  const buf = await QRCode.toBuffer(uri, { width: 240, margin: 1 });
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(buf);
+});
+
 publicRouter.post(
   '/restaurants/:slug/tables/:tableNumber/razorpay-order',
   async (req, res) => {
@@ -235,18 +315,22 @@ publicRouter.post(
       razorpayAccountId: restaurant.razorpayAccountId,
     });
 
-    let upiQrDataUrl: string | null = restaurant.ownerUpiQrUrl || null;
-    if (!upiQrDataUrl && restaurant.ownerUpiId) {
-      const cleanName = restaurant.name.replace(/[#&=?+]/g, ' ').trim();
-      const upiQrPayload =
-        `upi://pay?pa=${encodeURIComponent(restaurant.ownerUpiId)}` +
-        `&pn=${encodeURIComponent(cleanName)}` +
-        `&tn=${encodeURIComponent(`Order at ${cleanName} Table ${tableNumber}`)}` +
-        `&cu=INR`;
-      upiQrDataUrl = await QRCode.toDataURL(upiQrPayload, {
-        width: 220,
+    const finalUpiUri = buildDynamicUpiUri({
+      ownerUpiId: restaurant.ownerUpiId,
+      ownerUpiQrUrl: restaurant.ownerUpiQrUrl,
+      restaurantName: restaurant.name,
+      tableNumber,
+      totalAmount,
+    });
+
+    let upiQrDataUrl: string | null = null;
+    if (finalUpiUri) {
+      upiQrDataUrl = await QRCode.toDataURL(finalUpiUri, {
+        width: 260,
         margin: 1,
       });
+    } else if (restaurant.ownerUpiQrUrl) {
+      upiQrDataUrl = restaurant.ownerUpiQrUrl;
     }
 
     res.json({
@@ -255,6 +339,7 @@ publicRouter.post(
       restaurantName: restaurant.name,
       ownerUpiId: restaurant.ownerUpiId,
       upiQrDataUrl,
+      upiIntentUrl: finalUpiUri,
     });
   },
 );

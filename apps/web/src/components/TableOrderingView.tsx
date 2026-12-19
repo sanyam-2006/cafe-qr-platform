@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCurrency,
   SOCKET_EVENTS,
@@ -58,6 +58,21 @@ async function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
+function applyUpiAppScheme(
+  upiUri: string,
+  upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI',
+  generic = false,
+): string {
+  const qIdx = upiUri.indexOf('?');
+  const query = qIdx >= 0 ? upiUri.slice(qIdx + 1) : '';
+  if (!generic) {
+    if (upiApp === 'GPay') return `tez://upi/pay?${query}`;
+    if (upiApp === 'PhonePe') return `phonepe://pay?${query}`;
+    if (upiApp === 'Paytm') return `paytmmp://pay?${query}`;
+  }
+  return `upi://pay?${query}`;
+}
+
 function buildUpiIntentUrl(params: {
   ownerUpiId: string;
   restaurantName: string;
@@ -75,12 +90,46 @@ function buildUpiIntentUrl(params: {
     `&cu=INR` +
     `&tn=${encodeURIComponent(cleanNote)}`;
 
-  if (!params.generic) {
-    if (params.upiApp === 'GPay') return `tez://upi/pay?${query}`;
-    if (params.upiApp === 'PhonePe') return `phonepe://pay?${query}`;
-    if (params.upiApp === 'Paytm') return `paytmmp://pay?${query}`;
+  return applyUpiAppScheme(`upi://pay?${query}`, params.upiApp, Boolean(params.generic));
+}
+
+async function readUpiQrPayloadFromImage(
+  imgEl: HTMLImageElement | null,
+  fallbackAmount: number,
+): Promise<string | null> {
+  if (!imgEl || typeof window === 'undefined') return null;
+  const Detector = (
+    window as unknown as {
+      BarcodeDetector?: new (opts: { formats: string[] }) => {
+        detect: (src: HTMLImageElement) => Promise<Array<{ rawValue?: string }>>;
+      };
+    }
+  ).BarcodeDetector;
+  if (!Detector) return null;
+
+  try {
+    const detector = new Detector({ formats: ['qr_code'] });
+    const barcodes = await detector.detect(imgEl);
+    const raw = barcodes.find((b) =>
+      b.rawValue?.trim().toLowerCase().startsWith('upi://pay'),
+    )?.rawValue;
+    if (!raw) return null;
+
+    const qIdx = raw.indexOf('?');
+    const search = new URLSearchParams(qIdx >= 0 ? raw.slice(qIdx + 1) : '');
+    if (!search.get('am') && fallbackAmount > 0) {
+      search.delete('sign');
+      search.set('am', fallbackAmount.toFixed(2));
+    }
+    if (!search.get('cu')) search.set('cu', 'INR');
+    const pairs: string[] = [];
+    search.forEach((value, key) => {
+      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
+    });
+    return `upi://pay?${pairs.join('&')}`;
+  } catch {
+    return null;
   }
-  return `upi://pay?${query}`;
 }
 
 interface TableOrderingViewProps {
@@ -114,6 +163,7 @@ export function TableOrderingView({
   const [upiApp, setUpiApp] = useState<'GPay' | 'PhonePe' | 'Paytm' | 'UPI'>('GPay');
   const [upiSheetError, setUpiSheetError] = useState<string | null>(null);
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const qrImgRef = useRef<HTMLImageElement | null>(null);
   const [razorpaySheet, setRazorpaySheet] = useState<{
     rzp: RazorpayInitResponse;
     items: Array<{ menuItemId: string; quantity: number }>;
@@ -373,9 +423,17 @@ export function TableOrderingView({
         return;
       }
 
-      // Show Owner UPI QR + UPI ID + UPI App launch sheet directly (no UTR input required)
+      // Show Owner UPI QR + launch selected UPI app directly using the QR barcode payload
       setUpiSheetError(null);
       setRazorpaySheet({ rzp, items });
+
+      if (
+        typeof window !== 'undefined' &&
+        rzp.upiIntentUrl &&
+        /Android|iPhone|iPad/i.test(window.navigator.userAgent)
+      ) {
+        window.location.href = applyUpiAppScheme(rzp.upiIntentUrl, upiApp, upiApp === 'UPI');
+      }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to place order');
     } finally {
@@ -911,6 +969,7 @@ export function TableOrderingView({
                     {razorpaySheet.rzp.upiQrDataUrl && (
                       <div className="flex flex-col items-center rounded-2xl border border-stone-200 bg-stone-50 p-4 text-center">
                         <img
+                          ref={qrImgRef}
                           src={razorpaySheet.rzp.upiQrDataUrl}
                           alt="Scan Owner UPI QR to pay"
                           className="h-44 w-44 rounded-xl border border-stone-200 bg-white object-contain p-1.5"
@@ -923,38 +982,86 @@ export function TableOrderingView({
                           )}
                         </p>
                         <p className="mt-0.5 text-[11px] text-stone-500">
-                          Scan in GPay, PhonePe, Paytm, or copy the UPI ID above to pay, then confirm below.
+                          Total amount is embedded in this QR. Scan directly or tap your UPI app below to pay.
                         </p>
                       </div>
                     )}
 
-                    {razorpaySheet.rzp.ownerUpiId && (
+                    {(razorpaySheet.rzp.upiIntentUrl ||
+                      razorpaySheet.rzp.ownerUpiId ||
+                      razorpaySheet.rzp.upiQrDataUrl) && (
                       <div className="grid grid-cols-2 gap-2">
-                        <a
-                          href={buildUpiIntentUrl({
-                            ownerUpiId: razorpaySheet.rzp.ownerUpiId,
-                            restaurantName: razorpaySheet.rzp.restaurantName,
-                            amount: razorpaySheet.rzp.totalAmount,
-                            tableNumber,
-                            upiApp,
-                          })}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const scannedQrUri = await readUpiQrPayloadFromImage(
+                              qrImgRef.current,
+                              razorpaySheet.rzp.totalAmount,
+                            );
+                            const payloadUri =
+                              scannedQrUri ||
+                              razorpaySheet.rzp.upiIntentUrl ||
+                              (razorpaySheet.rzp.ownerUpiId
+                                ? buildUpiIntentUrl({
+                                    ownerUpiId: razorpaySheet.rzp.ownerUpiId,
+                                    restaurantName: razorpaySheet.rzp.restaurantName,
+                                    amount: razorpaySheet.rzp.totalAmount,
+                                    tableNumber,
+                                    upiApp,
+                                  })
+                                : null);
+                            if (!payloadUri) {
+                              setUpiSheetError(
+                                'Could not read UPI ID from this QR. Please scan the QR directly with your UPI app.',
+                              );
+                              return;
+                            }
+                            window.location.href = applyUpiAppScheme(
+                              payloadUri,
+                              upiApp,
+                              upiApp === 'UPI',
+                            );
+                          }}
                           className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
                         >
                           Open {upiApp} App
-                        </a>
-                        <a
-                          href={buildUpiIntentUrl({
-                            ownerUpiId: razorpaySheet.rzp.ownerUpiId,
-                            restaurantName: razorpaySheet.rzp.restaurantName,
-                            amount: razorpaySheet.rzp.totalAmount,
-                            tableNumber,
-                            upiApp,
-                            generic: true,
-                          })}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const scannedQrUri = await readUpiQrPayloadFromImage(
+                              qrImgRef.current,
+                              razorpaySheet.rzp.totalAmount,
+                            );
+                            const payloadUri =
+                              scannedQrUri ||
+                              razorpaySheet.rzp.upiIntentUrl ||
+                              (razorpaySheet.rzp.ownerUpiId
+                                ? buildUpiIntentUrl({
+                                    ownerUpiId: razorpaySheet.rzp.ownerUpiId,
+                                    restaurantName: razorpaySheet.rzp.restaurantName,
+                                    amount: razorpaySheet.rzp.totalAmount,
+                                    tableNumber,
+                                    upiApp,
+                                    generic: true,
+                                  })
+                                : null);
+                            if (!payloadUri) {
+                              setUpiSheetError(
+                                'Could not read UPI ID from this QR. Please scan the QR directly with your UPI app.',
+                              );
+                              return;
+                            }
+                            window.location.href = applyUpiAppScheme(
+                              payloadUri,
+                              upiApp,
+                              true,
+                            );
+                          }}
                           className="flex items-center justify-center rounded-2xl border border-blue-600 bg-blue-50 px-3 py-3 text-center text-xs font-extrabold text-blue-800"
                         >
                           Any UPI App
-                        </a>
+                        </button>
                       </div>
                     )}
                   </div>
