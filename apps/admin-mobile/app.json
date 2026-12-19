@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "CafeQR Admin",
+    "slug": "cafe-qr-admin",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["ios", "android"]
+  }
+}

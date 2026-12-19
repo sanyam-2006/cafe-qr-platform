@@ -47,6 +47,14 @@
       "problemMatcher": []
     },
     {
+      "label": "Dev: Admin Mobile (Expo)",
+      "type": "shell",
+      "command": "npm run dev:admin-mobile",
+      "isBackground": true,
+      "presentation": { "group": "cafe-qr", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
       "label": "Run All: API + Web + Desktop",
       "dependsOn": [
         "Dev: API (Port 4000)",

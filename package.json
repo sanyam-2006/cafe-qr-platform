@@ -11,6 +11,7 @@
     "dev:web": "npm run dev --workspace=@cafe-qr/web",
     "dev:desktop": "npm run dev --workspace=@cafe-qr/desktop",
     "dev:mobile": "npm run start --workspace=@cafe-qr/mobile",
+    "dev:admin-mobile": "npm run start --workspace=@cafe-qr/admin-mobile",
     "build:shared": "npm run build --workspace=@cafe-qr/shared",
     "build:api": "npm run build --workspace=@cafe-qr/api",
     "build:web": "npm run build --workspace=@cafe-qr/web",
