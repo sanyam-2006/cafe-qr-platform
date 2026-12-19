@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  NativeModules,
   SafeAreaView,
   ScrollView,
   StyleSheet,
@@ -30,11 +31,27 @@ import {
 
 type MobileTab = 'orders' | 'menu' | 'analytics' | 'streaks';
 
+function getDefaultApiUrl(): string {
+  const scriptURL: string | undefined =
+    NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
+    NativeModules?.SourceCode?.scriptURL;
+  if (scriptURL) {
+    try {
+      const host = new URL(scriptURL).hostname;
+      if (host) return `http://${host}:4000`;
+    } catch {
+      // Fallback to localhost
+    }
+  }
+  return 'http://localhost:4000';
+}
+
 export default function App() {
-  const [baseUrl, setBaseUrl] = useState('http://localhost:4000');
+  const [baseUrl, setBaseUrl] = useState(getDefaultApiUrl);
   const [restaurantCode, setRestaurantCode] = useState('RST-1001');
   const [email, setEmail] = useState('owner@brewhaven.cafe');
   const [password, setPassword] = useState('password123');
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const [session, setSession] = useState<{
     token: string;
@@ -119,8 +136,10 @@ export default function App() {
   }, [baseUrl, session, period]);
 
   async function handleLogin() {
+    setLoginError(null);
+    const cleanedUrl = baseUrl.trim().replace(/\/+$/, '');
     try {
-      const res = await loginMobileOwner(baseUrl.trim(), {
+      const res = await loginMobileOwner(cleanedUrl, {
         restaurantCode: restaurantCode.trim().toUpperCase(),
         email: email.trim(),
         password,
@@ -131,10 +150,11 @@ export default function App() {
         ownerName: res.owner.name,
       });
     } catch (err) {
-      Alert.alert(
-        'Sign In Failed',
-        err instanceof Error ? err.message : 'Check Restaurant ID & credentials',
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Check Restaurant ID & credentials';
+      const fullMsg = `${msg}\n(Tried ${cleanedUrl}/api/owner/login)`;
+      setLoginError(fullMsg);
+      Alert.alert('Sign In Failed', fullMsg);
     }
   }
 
@@ -179,6 +199,12 @@ export default function App() {
             secureTextEntry
             style={styles.input}
           />
+
+          {loginError && (
+            <Text style={{ color: '#b91c1c', fontSize: 12, marginTop: 10 }}>
+              {loginError}
+            </Text>
+          )}
 
           <TouchableOpacity style={styles.primaryBtn} onPress={() => void handleLogin()}>
             <Text style={styles.primaryBtnText}>Connect Mobile App</Text>

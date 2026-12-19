@@ -9,6 +9,6 @@ const server = http.createServer(app);
 
 initRealtime(server);
 
-server.listen(port, () => {
+server.listen(port, '0.0.0.0', () => {
   console.log(`Cafe QR API listening on http://localhost:${port}`);
 });
