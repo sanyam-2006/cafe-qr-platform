@@ -28,7 +28,7 @@ services:
     name: cafe-qr-web
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build:cloud:web
+    buildCommand: npm install --workspace=@cafe-qr/shared --workspace=@cafe-qr/web --include-workspace-root && npm run build:cloud:web
     startCommand: npm run start:cloud:web
     envVars:
       - key: NODE_VERSION

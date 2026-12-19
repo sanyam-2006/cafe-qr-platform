@@ -22,5 +22,9 @@
     "start:cloud:api": "npx --workspace=@cafe-qr/api prisma db push --skip-generate && npm run start --workspace=@cafe-qr/api",
     "build:cloud:web": "npm run build:shared && npm run build:web",
     "start:cloud:web": "npm run start --workspace=@cafe-qr/web"
+  },
+  "overrides": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
