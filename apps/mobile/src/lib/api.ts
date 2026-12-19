@@ -47,6 +47,18 @@ export async function loginMobileOwner(
   return data;
 }
 
+export interface DateFilterParams {
+  date?: string;
+  from?: string;
+  to?: string;
+}
+
+function appendDateParams(qs: URLSearchParams, filter?: DateFilterParams): void {
+  if (filter?.date) qs.set('date', filter.date);
+  if (filter?.from) qs.set('from', filter.from);
+  if (filter?.to) qs.set('to', filter.to);
+}
+
 export const mobileApi = {
   registerDevice: (baseUrl: string, token: string, pushToken: string) =>
     mobileFetch(baseUrl, '/api/owner/devices/register', token, {
@@ -57,8 +69,16 @@ export const mobileApi = {
         deviceLabel: 'Owner Mobile App',
       }),
     }),
-  getOrders: (baseUrl: string, token: string) =>
-    mobileFetch<{ orders: OrderDTO[] }>(baseUrl, '/api/owner/orders', token),
+  getOrders: (baseUrl: string, token: string, filter?: DateFilterParams) => {
+    const qs = new URLSearchParams();
+    appendDateParams(qs, filter);
+    const q = qs.toString();
+    return mobileFetch<{ orders: OrderDTO[] }>(
+      baseUrl,
+      `/api/owner/orders${q ? `?${q}` : ''}`,
+      token,
+    );
+  },
   sendEta: (baseUrl: string, token: string, orderId: string, etaMinutes: number) =>
     mobileFetch<{ order: OrderDTO }>(
       baseUrl,
@@ -111,12 +131,20 @@ export const mobileApi = {
       token,
       { method: 'PATCH', body: JSON.stringify({ inStock }) },
     ),
-  getAnalytics: (baseUrl: string, token: string, period: AnalyticsPeriod) =>
-    mobileFetch<AnalyticsSummaryDTO>(
+  getAnalytics: (
+    baseUrl: string,
+    token: string,
+    period: AnalyticsPeriod,
+    filter?: DateFilterParams,
+  ) => {
+    const qs = new URLSearchParams({ period });
+    appendDateParams(qs, filter);
+    return mobileFetch<AnalyticsSummaryDTO>(
       baseUrl,
-      `/api/owner/analytics?period=${period}`,
+      `/api/owner/analytics?${qs.toString()}`,
       token,
-    ),
+    );
+  },
   getStreaks: (baseUrl: string, token: string) =>
     mobileFetch<{ streaks: CustomerStreakDTO[] }>(
       baseUrl,

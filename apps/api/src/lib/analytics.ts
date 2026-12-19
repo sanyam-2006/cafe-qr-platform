@@ -9,6 +9,93 @@ function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
+function endOfDay(date: Date): Date {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    23,
+    59,
+    59,
+    999,
+  );
+}
+
+export function parseLocalDate(value?: string): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return null;
+  const [y, m, d] = value.trim().split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  if (
+    parsed.getFullYear() !== y ||
+    parsed.getMonth() !== m - 1 ||
+    parsed.getDate() !== d
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+export function resolveDateRange(params: {
+  period: AnalyticsPeriod;
+  date?: string;
+  from?: string;
+  to?: string;
+  now?: Date;
+}): { start: Date; end?: Date } {
+  const fromDate = parseLocalDate(params.from);
+  const toDate = parseLocalDate(params.to);
+
+  if (fromDate || toDate) {
+    return {
+      start: fromDate ? startOfDay(fromDate) : new Date(0),
+      ...(toDate ? { end: endOfDay(toDate) } : {}),
+    };
+  }
+
+  const targetDate = parseLocalDate(params.date);
+  if (targetDate) {
+    if (params.period === 'daily') {
+      return { start: startOfDay(targetDate), end: endOfDay(targetDate) };
+    }
+    if (params.period === 'monthly') {
+      return {
+        start: new Date(targetDate.getFullYear(), targetDate.getMonth(), 1),
+        end: endOfDay(
+          new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 0),
+        ),
+      };
+    }
+    return {
+      start: new Date(targetDate.getFullYear(), 0, 1),
+      end: endOfDay(new Date(targetDate.getFullYear(), 11, 31)),
+    };
+  }
+
+  return { start: getPeriodStart(params.period, params.now) };
+}
+
+export function resolveOrdersDateRange(params: {
+  date?: string;
+  from?: string;
+  to?: string;
+}): { gte?: Date; lte?: Date } | undefined {
+  const fromDate = parseLocalDate(params.from);
+  const toDate = parseLocalDate(params.to);
+  if (fromDate || toDate) {
+    return {
+      ...(fromDate ? { gte: startOfDay(fromDate) } : {}),
+      ...(toDate ? { lte: endOfDay(toDate) } : {}),
+    };
+  }
+
+  const targetDate = parseLocalDate(params.date);
+  if (targetDate) {
+    return { gte: startOfDay(targetDate), lte: endOfDay(targetDate) };
+  }
+
+  return undefined;
+}
+
 function formatBucketKey(date: Date, period: AnalyticsPeriod): string {
   if (period === 'daily') {
     const hour = date.getHours();

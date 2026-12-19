@@ -10,6 +10,8 @@ import { CheckCircle2, Clock, CreditCard, Users, Wallet } from 'lucide-react';
 interface OrdersPanelProps {
   restaurant: RestaurantBranding;
   orders: OrderDTO[];
+  orderDate: string;
+  onChangeOrderDate: (date: string) => void;
   onSendEta: (orderId: string, minutes: number) => Promise<void>;
   onUpdateStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   onMarkPaidAndFree: (orderId: string) => Promise<void>;
@@ -18,14 +20,63 @@ interface OrdersPanelProps {
 export function OrdersPanel({
   restaurant,
   orders,
+  orderDate,
+  onChangeOrderDate,
   onSendEta,
   onUpdateStatus,
   onMarkPaidAndFree,
 }: OrdersPanelProps) {
   const [customMins, setCustomMins] = useState<Record<string, string>>({});
+  const todayStr = new Date().toISOString().slice(0, 10);
 
   return (
     <div style={{ display: 'grid', gap: 14 }}>
+      <div
+        style={{
+          ...cardStyle,
+          padding: '10px 14px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
+            Filter Orders by Date:
+          </span>
+          <input
+            type="date"
+            value={orderDate}
+            onChange={(e) => onChangeOrderDate(e.target.value)}
+            style={{
+              padding: '5px 8px',
+              borderRadius: 8,
+              border: '1px solid #d6d3d1',
+              fontSize: 12,
+            }}
+          />
+          <button
+            onClick={() => onChangeOrderDate(todayStr)}
+            style={secondaryActionStyle}
+          >
+            Today
+          </button>
+          {orderDate && (
+            <button
+              onClick={() => onChangeOrderDate('')}
+              style={secondaryActionStyle}
+            >
+              All Dates
+            </button>
+          )}
+        </div>
+        <span style={{ fontSize: 12, color: '#78716c', fontWeight: 600 }}>
+          Showing {orders.length} order{orders.length === 1 ? '' : 's'}
+        </span>
+      </div>
+
       {orders.length === 0 && (
         <div style={cardStyle}>
           <p style={{ margin: 0, color: '#78716c', fontSize: 14 }}>

@@ -97,9 +97,27 @@ export async function loginOwner(payload: {
   return data;
 }
 
+export interface DateFilterParams {
+  date?: string;
+  from?: string;
+  to?: string;
+}
+
+function buildDateQuery(filter?: DateFilterParams): string {
+  const qs = new URLSearchParams();
+  if (filter?.date) qs.set('date', filter.date);
+  if (filter?.from) qs.set('from', filter.from);
+  if (filter?.to) qs.set('to', filter.to);
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
 export const ownerApi = {
-  getOrders: (token: string) =>
-    authedFetch<{ orders: OrderDTO[] }>('/api/owner/orders', token),
+  getOrders: (token: string, filter?: DateFilterParams) =>
+    authedFetch<{ orders: OrderDTO[] }>(
+      `/api/owner/orders${buildDateQuery(filter)}`,
+      token,
+    ),
   sendEta: (token: string, orderId: string, etaMinutes: number, etaNote?: string) =>
     authedFetch<{ order: OrderDTO }>(`/api/owner/orders/${orderId}/eta`, token, {
       method: 'PATCH',
@@ -159,8 +177,20 @@ export const ownerApi = {
     authedFetch<{ deleted: boolean }>(`/api/owner/menu/items/${itemId}`, token, {
       method: 'DELETE',
     }),
-  getAnalytics: (token: string, period: AnalyticsPeriod) =>
-    authedFetch<AnalyticsSummaryDTO>(`/api/owner/analytics?period=${period}`, token),
+  getAnalytics: (
+    token: string,
+    period: AnalyticsPeriod,
+    filter?: DateFilterParams,
+  ) => {
+    const qs = new URLSearchParams({ period });
+    if (filter?.date) qs.set('date', filter.date);
+    if (filter?.from) qs.set('from', filter.from);
+    if (filter?.to) qs.set('to', filter.to);
+    return authedFetch<AnalyticsSummaryDTO>(
+      `/api/owner/analytics?${qs.toString()}`,
+      token,
+    );
+  },
   getStreaks: (token: string) =>
     authedFetch<{ streaks: CustomerStreakDTO[] }>('/api/owner/streaks', token),
 };

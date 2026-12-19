@@ -7,7 +7,11 @@ import {
   verifyPassword,
   type AuthedRequest,
 } from '../lib/auth';
-import { buildAnalyticsSummary, getPeriodStart } from '../lib/analytics';
+import {
+  buildAnalyticsSummary,
+  resolveDateRange,
+  resolveOrdersDateRange,
+} from '../lib/analytics';
 import {
   toDiningTableDTO,
   toOrderDTO,
@@ -129,11 +133,20 @@ ownerRouter.post('/devices/register', async (req: AuthedRequest, res) => {
 
 ownerRouter.get('/orders', async (req: AuthedRequest, res) => {
   const filter = req.query.status;
+  const dateFilter = resolveOrdersDateRange({
+    date: typeof req.query.date === 'string' ? req.query.date : undefined,
+    from: typeof req.query.from === 'string' ? req.query.from : undefined,
+    to: typeof req.query.to === 'string' ? req.query.to : undefined,
+  });
+
   const whereClause: Record<string, unknown> = {
     restaurantId: req.owner!.restaurantId,
   };
   if (filter === 'active') {
     whereClause.orderStatus = { in: ['NEW', 'PREPARING', 'READY'] };
+  }
+  if (dateFilter) {
+    whereClause.createdAt = dateFilter;
   }
 
   const orders = await prisma.order.findMany({
@@ -159,7 +172,10 @@ ownerRouter.patch('/orders/:orderId/eta', async (req: AuthedRequest, res) => {
   }
 
   const existing = await prisma.order.findFirst({
-    where: { id: req.params.orderId, restaurantId: req.owner!.restaurantId },
+    where: {
+      id: String(req.params.orderId),
+      restaurantId: req.owner!.restaurantId,
+    },
   });
   if (!existing) {
     res.status(404).json({ error: 'Order not found' });
@@ -201,7 +217,7 @@ ownerRouter.patch(
 
     const existing = await prisma.order.findFirst({
       where: {
-        id: req.params.orderId,
+        id: String(req.params.orderId),
         restaurantId: req.owner!.restaurantId,
       },
     });
@@ -270,7 +286,7 @@ ownerRouter.patch(
 
     const existing = await prisma.order.findFirst({
       where: {
-        id: req.params.orderId,
+        id: String(req.params.orderId),
         restaurantId: req.owner!.restaurantId,
       },
     });
@@ -364,7 +380,10 @@ ownerRouter.post('/tables', async (req: AuthedRequest, res) => {
 
 ownerRouter.patch('/tables/:tableId/free', async (req: AuthedRequest, res) => {
   const table = await prisma.diningTable.findFirst({
-    where: { id: req.params.tableId, restaurantId: req.owner!.restaurantId },
+    where: {
+      id: String(req.params.tableId),
+      restaurantId: req.owner!.restaurantId,
+    },
   });
   if (!table) {
     res.status(404).json({ error: 'Table not found' });
@@ -455,7 +474,10 @@ ownerRouter.post('/menu/items', async (req: AuthedRequest, res) => {
 
 ownerRouter.patch('/menu/items/:itemId', async (req: AuthedRequest, res) => {
   const existing = await prisma.menuItem.findFirst({
-    where: { id: req.params.itemId, restaurantId: req.owner!.restaurantId },
+    where: {
+      id: String(req.params.itemId),
+      restaurantId: req.owner!.restaurantId,
+    },
   });
   if (!existing) {
     res.status(404).json({ error: 'Menu item not found' });
@@ -482,7 +504,10 @@ ownerRouter.patch('/menu/items/:itemId', async (req: AuthedRequest, res) => {
 
 ownerRouter.delete('/menu/items/:itemId', async (req: AuthedRequest, res) => {
   const existing = await prisma.menuItem.findFirst({
-    where: { id: req.params.itemId, restaurantId: req.owner!.restaurantId },
+    where: {
+      id: String(req.params.itemId),
+      restaurantId: req.owner!.restaurantId,
+    },
   });
   if (!existing) {
     res.status(404).json({ error: 'Menu item not found' });
@@ -498,11 +523,17 @@ ownerRouter.get('/analytics', async (req: AuthedRequest, res) => {
   const period: AnalyticsPeriod =
     rawPeriod === 'monthly' || rawPeriod === 'yearly' ? rawPeriod : 'daily';
 
-  const start = getPeriodStart(period);
+  const { start, end } = resolveDateRange({
+    period,
+    date: typeof req.query.date === 'string' ? req.query.date : undefined,
+    from: typeof req.query.from === 'string' ? req.query.from : undefined,
+    to: typeof req.query.to === 'string' ? req.query.to : undefined,
+  });
+
   const orders = await prisma.order.findMany({
     where: {
       restaurantId: req.owner!.restaurantId,
-      createdAt: { gte: start },
+      createdAt: end ? { gte: start, lte: end } : { gte: start },
     },
     orderBy: { createdAt: 'asc' },
   });

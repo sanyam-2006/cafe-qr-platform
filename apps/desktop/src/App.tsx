@@ -27,7 +27,12 @@ import { OrdersPanel } from './components/OrdersPanel';
 import { OwnerLogin } from './components/OwnerLogin';
 import { StreaksPanel } from './components/StreaksPanel';
 import { TablesQrPanel } from './components/TablesQrPanel';
-import { API_BASE_URL, ownerApi, triggerDesktopAlert } from './lib/api';
+import {
+  API_BASE_URL,
+  ownerApi,
+  triggerDesktopAlert,
+  type DateFilterParams,
+} from './lib/api';
 
 type Tab = 'orders' | 'tables' | 'menu' | 'analytics' | 'streaks';
 
@@ -44,30 +49,40 @@ export function App() {
   const [categories, setCategories] = useState<MenuCategoryDTO[]>([]);
   const [items, setItems] = useState<MenuItemDTO[]>([]);
   const [period, setPeriod] = useState<AnalyticsPeriod>('daily');
+  const [orderDate, setOrderDate] = useState('');
+  const [analyticsDateFilter, setAnalyticsDateFilter] = useState<DateFilterParams>({});
   const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
   const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
   const [liveToast, setLiveToast] = useState<string | null>(null);
 
-  const refreshAll = useCallback(async (token: string, p: AnalyticsPeriod) => {
-    const [o, t, m, a, s] = await Promise.all([
-      ownerApi.getOrders(token),
-      ownerApi.getTables(token),
-      ownerApi.getMenu(token),
-      ownerApi.getAnalytics(token, p),
-      ownerApi.getStreaks(token),
-    ]);
-    setOrders(o.orders);
-    setTables(t.tables);
-    setCategories(m.categories);
-    setItems(m.items);
-    setAnalytics(a);
-    setStreaks(s.streaks);
-  }, []);
+  const refreshAll = useCallback(
+    async (
+      token: string,
+      p: AnalyticsPeriod,
+      oDate: string,
+      aFilter: DateFilterParams,
+    ) => {
+      const [o, t, m, a, s] = await Promise.all([
+        ownerApi.getOrders(token, oDate ? { date: oDate } : undefined),
+        ownerApi.getTables(token),
+        ownerApi.getMenu(token),
+        ownerApi.getAnalytics(token, p, aFilter),
+        ownerApi.getStreaks(token),
+      ]);
+      setOrders(o.orders);
+      setTables(t.tables);
+      setCategories(m.categories);
+      setItems(m.items);
+      setAnalytics(a);
+      setStreaks(s.streaks);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!session) return;
-    void refreshAll(session.token, period);
-  }, [session, period, refreshAll]);
+    void refreshAll(session.token, period, orderDate, analyticsDateFilter);
+  }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
 
   useEffect(() => {
     if (!session) return;
@@ -84,12 +99,16 @@ export function App() {
       triggerDesktopAlert(title, body);
       setLiveToast(`${title}: ${body}`);
       setTimeout(() => setLiveToast(null), 6500);
-      void ownerApi.getAnalytics(session.token, period).then(setAnalytics);
+      void ownerApi
+        .getAnalytics(session.token, period, analyticsDateFilter)
+        .then(setAnalytics);
     });
 
     socket.on(SOCKET_EVENTS.ORDER_UPDATED, (updated: OrderDTO) => {
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
-      void ownerApi.getAnalytics(session.token, period).then(setAnalytics);
+      void ownerApi
+        .getAnalytics(session.token, period, analyticsDateFilter)
+        .then(setAnalytics);
     });
 
     socket.on(SOCKET_EVENTS.TABLE_UPDATED, (updatedTable: DiningTableDTO) => {
@@ -115,7 +134,7 @@ export function App() {
     return () => {
       socket.disconnect();
     };
-  }, [session, period]);
+  }, [session, period, analyticsDateFilter]);
 
   if (!session) {
     return <OwnerLogin onSuccess={setSession} />;
@@ -242,6 +261,8 @@ export function App() {
           <OrdersPanel
             restaurant={restaurant}
             orders={orders}
+            orderDate={orderDate}
+            onChangeOrderDate={setOrderDate}
             onSendEta={async (orderId, mins) => {
               const res = await ownerApi.sendEta(token, orderId, mins);
               setOrders((prev) =>
@@ -300,8 +321,10 @@ export function App() {
           <AnalyticsPanel
             restaurant={restaurant}
             period={period}
+            dateFilter={analyticsDateFilter}
             summary={analytics}
             onChangePeriod={setPeriod}
+            onChangeDateFilter={setAnalyticsDateFilter}
           />
         )}
 

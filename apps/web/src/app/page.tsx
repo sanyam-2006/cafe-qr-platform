@@ -1,11 +1,12 @@
 import Link from 'next/link';
+import type { RestaurantBranding } from '@cafe-qr/shared';
 import { QrCode, ShieldCheck, Store } from 'lucide-react';
 import { fetchPublicRestaurants } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  let restaurants = [];
+  let restaurants: RestaurantBranding[] = [];
   let apiError = false;
   try {
     restaurants = await fetchPublicRestaurants();

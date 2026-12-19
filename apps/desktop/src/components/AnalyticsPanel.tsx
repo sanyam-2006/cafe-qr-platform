@@ -4,27 +4,36 @@ import {
   type AnalyticsSummaryDTO,
   type RestaurantBranding,
 } from '@cafe-qr/shared';
+import type { DateFilterParams } from '../lib/api';
 
 interface AnalyticsPanelProps {
   restaurant: RestaurantBranding;
   period: AnalyticsPeriod;
+  dateFilter: DateFilterParams;
   summary: AnalyticsSummaryDTO | null;
   onChangePeriod: (period: AnalyticsPeriod) => void;
+  onChangeDateFilter: (filter: DateFilterParams) => void;
 }
 
 export function AnalyticsPanel({
   restaurant,
   period,
+  dateFilter,
   summary,
   onChangePeriod,
+  onChangeDateFilter,
 }: AnalyticsPanelProps) {
+  const hasFilter = Boolean(dateFilter.date || dateFilter.from || dateFilter.to);
+
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div
         style={{
           display: 'flex',
+          flexWrap: 'wrap',
           justifyContent: 'space-between',
           alignItems: 'center',
+          gap: 12,
         }}
       >
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>
@@ -59,6 +68,81 @@ export function AnalyticsPanel({
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Date & Custom Range Filter */}
+      <div
+        style={{
+          background: '#fff',
+          borderRadius: 14,
+          padding: '12px 16px',
+          border: '1px solid #e7e5e4',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <label style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
+          Pick Date:{' '}
+          <input
+            type="date"
+            value={dateFilter.date ?? ''}
+            onChange={(e) =>
+              onChangeDateFilter({ date: e.target.value || undefined })
+            }
+            style={dateInputStyle}
+          />
+        </label>
+
+        <span style={{ fontSize: 12, color: '#a8a29e' }}>or range:</span>
+
+        <label style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
+          From:{' '}
+          <input
+            type="date"
+            value={dateFilter.from ?? ''}
+            onChange={(e) =>
+              onChangeDateFilter({
+                from: e.target.value || undefined,
+                to: dateFilter.to,
+              })
+            }
+            style={dateInputStyle}
+          />
+        </label>
+
+        <label style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
+          To:{' '}
+          <input
+            type="date"
+            value={dateFilter.to ?? ''}
+            onChange={(e) =>
+              onChangeDateFilter({
+                from: dateFilter.from,
+                to: e.target.value || undefined,
+              })
+            }
+            style={dateInputStyle}
+          />
+        </label>
+
+        {hasFilter && (
+          <button
+            onClick={() => onChangeDateFilter({})}
+            style={{
+              padding: '6px 12px',
+              borderRadius: 8,
+              border: '1px solid #d6d3d1',
+              background: '#fafaf9',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Reset to Current
+          </button>
+        )}
       </div>
 
       {summary && (
@@ -183,3 +267,11 @@ function MetricCard({
     </div>
   );
 }
+
+const dateInputStyle: React.CSSProperties = {
+  padding: '5px 8px',
+  borderRadius: 8,
+  border: '1px solid #d6d3d1',
+  fontSize: 12,
+  marginLeft: 4,
+};

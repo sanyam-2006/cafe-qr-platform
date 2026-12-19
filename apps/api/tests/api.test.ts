@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { hashPassword, verifyPassword } from '../src/lib/auth';
-import { buildAnalyticsSummary } from '../src/lib/analytics';
+import { buildAnalyticsSummary, resolveDateRange } from '../src/lib/analytics';
 import { normalizeMobile } from '../src/lib/streak';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
@@ -73,6 +73,26 @@ describe('Core utilities', () => {
     assert.equal(summary.onlineRevenue, 700);
     assert.equal(summary.totalAdults, 6);
     assert.equal(summary.totalChildren, 3);
+  });
+
+  it('resolves daily, monthly, yearly, and custom date ranges', () => {
+    const daily = resolveDateRange({ period: 'daily', date: '2026-12-10' });
+    assert.equal(daily.start.getFullYear(), 2026);
+    assert.equal(daily.start.getMonth(), 11);
+    assert.equal(daily.start.getDate(), 10);
+    assert.equal(daily.end?.getDate(), 10);
+
+    const monthly = resolveDateRange({ period: 'monthly', date: '2026-12-10' });
+    assert.equal(monthly.start.getDate(), 1);
+    assert.equal(monthly.end?.getDate(), 31);
+
+    const custom = resolveDateRange({
+      period: 'daily',
+      from: '2026-12-01',
+      to: '2026-12-05',
+    });
+    assert.equal(custom.start.getDate(), 1);
+    assert.equal(custom.end?.getDate(), 5);
   });
 });
 
@@ -229,5 +249,24 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     );
     const freshJson = (await freshScan.json()) as { state: string };
     assert.equal(freshJson.state, 'AVAILABLE');
+
+    // 8. Date filter works on orders and analytics endpoints
+    const emptyDayRes = await fetch(
+      `${baseUrl}/api/owner/orders?date=2020-01-01`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } },
+    );
+    assert.equal(emptyDayRes.status, 200);
+    const emptyDayJson = (await emptyDayRes.json()) as { orders: unknown[] };
+    assert.equal(emptyDayJson.orders.length, 0);
+
+    const emptyAnalyticsRes = await fetch(
+      `${baseUrl}/api/owner/analytics?period=daily&from=2020-01-01&to=2020-01-02`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } },
+    );
+    assert.equal(emptyAnalyticsRes.status, 200);
+    const emptyAnalyticsJson = (await emptyAnalyticsRes.json()) as {
+      totalOrders: number;
+    };
+    assert.equal(emptyAnalyticsJson.totalOrders, 0);
   });
 });

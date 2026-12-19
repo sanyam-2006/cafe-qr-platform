@@ -23,7 +23,15 @@ import {
   type RestaurantBranding,
 } from '@cafe-qr/shared';
 import { io } from 'socket.io-client';
-import { loginMobileOwner, mobileApi } from './src/lib/api';
+import { loginMobileOwner, mobileApi, type DateFilterParams } from './src/lib/api';
+
+function isoDateOffset(daysOffset = 0): string {
+  const d = new Date(Date.now() + daysOffset * 86_400_000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 import {
   registerForPushToken,
   showLocalOrderNotification,
@@ -64,16 +72,25 @@ export default function App() {
   const [tables, setTables] = useState<DiningTableDTO[]>([]);
   const [items, setItems] = useState<MenuItemDTO[]>([]);
   const [period, setPeriod] = useState<AnalyticsPeriod>('daily');
+  const [orderDate, setOrderDate] = useState('');
+  const [orderDateInput, setOrderDateInput] = useState('');
+  const [analyticsDateFilter, setAnalyticsDateFilter] = useState<DateFilterParams>({});
+  const [analyticsDateInput, setAnalyticsDateInput] = useState('');
   const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
   const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
 
   const loadAll = useCallback(
-    async (token: string, activePeriod: AnalyticsPeriod) => {
+    async (
+      token: string,
+      activePeriod: AnalyticsPeriod,
+      oDate: string,
+      aFilter: DateFilterParams,
+    ) => {
       const [o, t, m, a, s] = await Promise.all([
-        mobileApi.getOrders(baseUrl, token),
+        mobileApi.getOrders(baseUrl, token, oDate ? { date: oDate } : undefined),
         mobileApi.getTables(baseUrl, token),
         mobileApi.getMenu(baseUrl, token),
-        mobileApi.getAnalytics(baseUrl, token, activePeriod),
+        mobileApi.getAnalytics(baseUrl, token, activePeriod, aFilter),
         mobileApi.getStreaks(baseUrl, token),
       ]);
       setOrders(o.orders);
@@ -87,8 +104,8 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
-    void loadAll(session.token, period);
-  }, [session, period, loadAll]);
+    void loadAll(session.token, period, orderDate, analyticsDateFilter);
+  }, [session, period, orderDate, analyticsDateFilter, loadAll]);
 
   useEffect(() => {
     if (!session) return;
@@ -110,7 +127,7 @@ export default function App() {
       const body = `${newOrder.customerName} (${newOrder.adultsCount}A, ${newOrder.childrenCount}C) • ${newOrder.paymentSource}`;
       void showLocalOrderNotification(title, body);
       void mobileApi
-        .getAnalytics(baseUrl, session.token, period)
+        .getAnalytics(baseUrl, session.token, period, analyticsDateFilter)
         .then(setAnalytics);
     });
 
@@ -133,7 +150,7 @@ export default function App() {
     return () => {
       socket.disconnect();
     };
-  }, [baseUrl, session, period]);
+  }, [baseUrl, session, period, analyticsDateFilter]);
 
   async function handleLogin() {
     setLoginError(null);
@@ -255,6 +272,57 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollBody}>
+        {tab === 'orders' && (
+          <View style={styles.card}>
+            <Text style={styles.label}>Filter Orders by Date</Text>
+            <View style={styles.etaRow}>
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() => {
+                  setOrderDate('');
+                  setOrderDateInput('');
+                }}
+              >
+                <Text style={styles.etaChipText}>All</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() => {
+                  const t = isoDateOffset(0);
+                  setOrderDate(t);
+                  setOrderDateInput(t);
+                }}
+              >
+                <Text style={styles.etaChipText}>Today</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() => {
+                  const y = isoDateOffset(-1);
+                  setOrderDate(y);
+                  setOrderDateInput(y);
+                }}
+              >
+                <Text style={styles.etaChipText}>Yesterday</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.etaRow, { alignItems: 'center' }]}>
+              <TextInput
+                value={orderDateInput}
+                onChangeText={setOrderDateInput}
+                placeholder="YYYY-MM-DD"
+                style={[styles.input, { flex: 1, marginTop: 0 }]}
+              />
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() => setOrderDate(orderDateInput.trim())}
+              >
+                <Text style={styles.etaChipText}>Apply</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {tab === 'orders' &&
           orders.map((order) => (
             <View key={order.id} style={styles.card}>
@@ -399,6 +467,58 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
               ))}
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.label}>Date Filter (YYYY-MM-DD)</Text>
+              <View style={styles.etaRow}>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    setAnalyticsDateFilter({});
+                    setAnalyticsDateInput('');
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Current</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const t = isoDateOffset(0);
+                    setAnalyticsDateFilter({ date: t });
+                    setAnalyticsDateInput(t);
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Today</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const y = isoDateOffset(-1);
+                    setAnalyticsDateFilter({ date: y });
+                    setAnalyticsDateInput(y);
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Yesterday</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={[styles.etaRow, { alignItems: 'center' }]}>
+                <TextInput
+                  value={analyticsDateInput}
+                  onChangeText={setAnalyticsDateInput}
+                  placeholder="YYYY-MM-DD"
+                  style={[styles.input, { flex: 1, marginTop: 0 }]}
+                />
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const val = analyticsDateInput.trim();
+                    setAnalyticsDateFilter(val ? { date: val } : {});
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Apply</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {analytics && (
