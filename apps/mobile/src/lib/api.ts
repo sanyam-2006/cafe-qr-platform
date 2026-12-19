@@ -3,6 +3,7 @@ import type {
   AnalyticsSummaryDTO,
   CustomerStreakDTO,
   DiningTableDTO,
+  MenuCategoryDTO,
   MenuItemDTO,
   OrderDTO,
   OrderStatus,
@@ -123,7 +124,42 @@ export const mobileApi = {
       { method: 'PATCH' },
     ),
   getMenu: (baseUrl: string, token: string) =>
-    mobileFetch<{ items: MenuItemDTO[] }>(baseUrl, '/api/owner/menu', token),
+    mobileFetch<{ categories: MenuCategoryDTO[]; items: MenuItemDTO[] }>(
+      baseUrl,
+      '/api/owner/menu',
+      token,
+    ),
+  createCategory: (baseUrl: string, token: string, name: string) =>
+    mobileFetch<{ category: MenuCategoryDTO }>(
+      baseUrl,
+      '/api/owner/menu/categories',
+      token,
+      { method: 'POST', body: JSON.stringify({ name }) },
+    ),
+  createItem: (
+    baseUrl: string,
+    token: string,
+    payload: {
+      categoryId: string;
+      name: string;
+      description: string;
+      price: number;
+      isVeg: boolean;
+    },
+  ) =>
+    mobileFetch<{ item: MenuItemDTO }>(
+      baseUrl,
+      '/api/owner/menu/items',
+      token,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteItem: (baseUrl: string, token: string, itemId: string) =>
+    mobileFetch<{ deleted: boolean }>(
+      baseUrl,
+      `/api/owner/menu/items/${itemId}`,
+      token,
+      { method: 'DELETE' },
+    ),
   toggleStock: (
     baseUrl: string,
     token: string,
