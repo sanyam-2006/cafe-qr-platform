@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   formatCurrency,
   SOCKET_EVENTS,
@@ -58,78 +58,53 @@ async function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-function applyUpiAppScheme(
-  upiUri: string,
-  upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI',
-  generic = false,
-): string {
-  const qIdx = upiUri.indexOf('?');
-  const query = qIdx >= 0 ? upiUri.slice(qIdx + 1) : '';
-  if (!generic) {
-    if (upiApp === 'GPay') return `tez://upi/pay?${query}`;
-    if (upiApp === 'PhonePe') return `phonepe://pay?${query}`;
-    if (upiApp === 'Paytm') return `paytmmp://pay?${query}`;
-  }
-  return `upi://pay?${query}`;
+function sanitizeGuestCountInput(raw: string): string {
+  const digitsOnly = raw.replace(/[^0-9]/g, '');
+  const trimmed = digitsOnly.replace(/^0+(?=\d)/, '');
+  if (!trimmed) return '';
+  const num = Number.parseInt(trimmed, 10);
+  return num > 50 ? '50' : trimmed;
 }
 
-function buildUpiIntentUrl(params: {
-  ownerUpiId: string;
+function downloadQrDataUrl(qrDataUrl: string, fileName = 'order-payment-qr.png') {
+  if (typeof document === 'undefined') return;
+  const link = document.createElement('a');
+  link.href = qrDataUrl;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+async function sendQrToPaymentApp(params: {
+  qrDataUrl: string;
   restaurantName: string;
-  amount: number;
-  tableNumber: number;
-  upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI';
-  generic?: boolean;
-}): string {
-  const cleanName = params.restaurantName.replace(/[#&=?+]/g, ' ').trim();
-  const cleanNote = `Order at ${cleanName} Table ${params.tableNumber}`;
-  const query =
-    `pa=${encodeURIComponent(params.ownerUpiId)}` +
-    `&pn=${encodeURIComponent(cleanName)}` +
-    `&am=${params.amount.toFixed(2)}` +
-    `&cu=INR` +
-    `&tn=${encodeURIComponent(cleanNote)}`;
-
-  return applyUpiAppScheme(`upi://pay?${query}`, params.upiApp, Boolean(params.generic));
-}
-
-async function readUpiQrPayloadFromImage(
-  imgEl: HTMLImageElement | null,
-  fallbackAmount: number,
-): Promise<string | null> {
-  if (!imgEl || typeof window === 'undefined') return null;
-  const Detector = (
-    window as unknown as {
-      BarcodeDetector?: new (opts: { formats: string[] }) => {
-        detect: (src: HTMLImageElement) => Promise<Array<{ rawValue?: string }>>;
-      };
-    }
-  ).BarcodeDetector;
-  if (!Detector) return null;
-
+  amountText: string;
+  upiApp: string;
+}): Promise<'shared' | 'downloaded'> {
+  const fileName = 'order-payment-qr.png';
   try {
-    const detector = new Detector({ formats: ['qr_code'] });
-    const barcodes = await detector.detect(imgEl);
-    const raw = barcodes.find((b) =>
-      b.rawValue?.trim().toLowerCase().startsWith('upi://pay'),
-    )?.rawValue;
-    if (!raw) return null;
-
-    const qIdx = raw.indexOf('?');
-    const search = new URLSearchParams(qIdx >= 0 ? raw.slice(qIdx + 1) : '');
-    if (!search.get('am') && fallbackAmount > 0) {
-      search.delete('sign');
-      search.set('am', fallbackAmount.toFixed(2));
+    const response = await fetch(params.qrDataUrl);
+    const blob = await response.blob();
+    const file = new File([blob], fileName, { type: blob.type || 'image/png' });
+    const nav = window.navigator as Navigator & {
+      canShare?: (data?: ShareData) => boolean;
+    };
+    if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
+      await nav.share({
+        files: [file],
+        title: `Pay ${params.amountText} to ${params.restaurantName}`,
+        text: `Scan / pay ${params.amountText} using ${params.upiApp}`,
+      });
+      return 'shared';
     }
-    if (!search.get('cu')) search.set('cu', 'INR');
-    const pairs: string[] = [];
-    search.forEach((value, key) => {
-      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
-    });
-    return `upi://pay?${pairs.join('&')}`;
-  } catch {
-    return null;
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return 'shared';
+    }
   }
+  downloadQrDataUrl(params.qrDataUrl, fileName);
+  return 'downloaded';
 }
 
 interface TableOrderingViewProps {
@@ -157,13 +132,12 @@ export function TableOrderingView({
   // Guest checkout fields (no customer login required)
   const [customerName, setCustomerName] = useState('');
   const [customerMobile, setCustomerMobile] = useState('');
-  const [adultsCount, setAdultsCount] = useState(2);
-  const [childrenCount, setChildrenCount] = useState(0);
+  const [adultsInput, setAdultsInput] = useState('0');
+  const [childrenInput, setChildrenInput] = useState('0');
   const [paymentSource, setPaymentSource] = useState<PaymentSource>('CASH');
   const [upiApp, setUpiApp] = useState<'GPay' | 'PhonePe' | 'Paytm' | 'UPI'>('GPay');
   const [upiSheetError, setUpiSheetError] = useState<string | null>(null);
-  const [copiedUpi, setCopiedUpi] = useState(false);
-  const qrImgRef = useRef<HTMLImageElement | null>(null);
+  const [qrActionTip, setQrActionTip] = useState<string | null>(null);
   const [razorpaySheet, setRazorpaySheet] = useState<{
     rzp: RazorpayInitResponse;
     items: Array<{ menuItemId: string; quantity: number }>;
@@ -301,6 +275,8 @@ export function TableOrderingView({
     razorpayPaymentId?: string;
     razorpaySignature?: string;
   }) {
+    const adultsCount = Math.min(50, Math.max(0, Number.parseInt(adultsInput || '0', 10) || 0));
+    const childrenCount = Math.min(50, Math.max(0, Number.parseInt(childrenInput || '0', 10) || 0));
     const result = await placeCustomerOrder(slug, tableNumber, {
       customerName: customerName.trim(),
       customerMobile: customerMobile.trim(),
@@ -368,6 +344,13 @@ export function TableOrderingView({
       return;
     }
 
+    const parsedAdults = Number.parseInt(adultsInput || '0', 10) || 0;
+    const parsedChildren = Number.parseInt(childrenInput || '0', 10) || 0;
+    if (parsedAdults + parsedChildren < 1) {
+      setSubmitError('Please enter at least 1 guest (Adults or Children).');
+      return;
+    }
+
     try {
       setSubmitting(true);
       if (paymentSource === 'CASH') {
@@ -424,17 +407,10 @@ export function TableOrderingView({
         return;
       }
 
-      // Show Owner UPI QR + launch selected UPI app directly using the QR barcode payload
+      // Show Owner Payment QR directly (no UPI ID intent fetch — avoids P2P limit block)
       setUpiSheetError(null);
+      setQrActionTip(null);
       setRazorpaySheet({ rzp, items });
-
-      if (
-        typeof window !== 'undefined' &&
-        rzp.upiIntentUrl &&
-        /Android|iPhone|iPad/i.test(window.navigator.userAgent)
-      ) {
-        window.location.href = applyUpiAppScheme(rzp.upiIntentUrl, upiApp, upiApp === 'UPI');
-      }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to place order');
     } finally {
@@ -775,12 +751,13 @@ export function TableOrderingView({
                         </label>
                         <input
                           required
-                          type="number"
-                          min={1}
-                          max={50}
-                          value={adultsCount}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          placeholder="0"
+                          value={adultsInput}
                           onChange={(e) =>
-                            setAdultsCount(Math.max(1, Number(e.target.value) || 1))
+                            setAdultsInput(sanitizeGuestCountInput(e.target.value))
                           }
                           className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
                         />
@@ -790,13 +767,13 @@ export function TableOrderingView({
                           Children
                         </label>
                         <input
-                          required
-                          type="number"
-                          min={0}
-                          max={50}
-                          value={childrenCount}
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          placeholder="0"
+                          value={childrenInput}
                           onChange={(e) =>
-                            setChildrenCount(Math.max(0, Number(e.target.value) || 0))
+                            setChildrenInput(sanitizeGuestCountInput(e.target.value))
                           }
                           className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
                         />
@@ -852,10 +829,10 @@ export function TableOrderingView({
                           )}
                         </div>
                         <span className="mt-2 text-sm font-bold text-stone-900">
-                          Online (UPI / QR)
+                          Online (QR Payment)
                         </span>
                         <span className="text-[11px] text-stone-500">
-                          Scan QR or open UPI app
+                          Scan / pay via QR in UPI app
                         </span>
                       </button>
                     </div>
@@ -865,7 +842,7 @@ export function TableOrderingView({
                     <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
                       <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                         <Smartphone className="h-4 w-4" />
-                        Select UPI App (QR &amp; Direct Pay)
+                        Select Payment App (Uses Payment QR)
                       </div>
                       <div className="grid grid-cols-4 gap-2">
                         {(['GPay', 'PhonePe', 'Paytm', 'UPI'] as const).map((app) => (
@@ -883,11 +860,10 @@ export function TableOrderingView({
                           </button>
                         ))}
                       </div>
-                      {restaurant.ownerUpiId && (
-                        <p className="mt-2 text-[11px] text-emerald-800">
-                          Settled to owner UPI: <strong>{restaurant.ownerUpiId}</strong>
-                        </p>
-                      )}
+                      <p className="mt-2 text-[11px] text-emerald-800">
+                        Generates the payment QR with your exact bill amount for{' '}
+                        <strong>{upiApp}</strong>.
+                      </p>
                     </div>
                   )}
 
@@ -923,7 +899,7 @@ export function TableOrderingView({
                 <div className="flex items-center justify-between border-b border-stone-100 pb-3">
                   <div>
                     <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-900">
-                      REAL UPI APP PAYMENT • {upiApp}
+                      QR PAYMENT • {upiApp}
                     </span>
                     <h3 className="mt-1.5 text-lg font-extrabold text-stone-900">
                       Pay{' '}
@@ -936,144 +912,84 @@ export function TableOrderingView({
                   </div>
                 </div>
 
-                <div className="mt-4 space-y-2 rounded-2xl bg-stone-50 p-4 text-xs text-stone-700">
-                  <div className="flex justify-between">
-                    <span>Pay To</span>
-                    <strong>{razorpaySheet.rzp.restaurantName}</strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Owner UPI ID</span>
-                    <div className="flex items-center gap-2">
-                      <strong>
-                        {razorpaySheet.rzp.ownerUpiId || 'Not configured yet'}
-                      </strong>
-                      {razorpaySheet.rzp.ownerUpiId && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(
-                                razorpaySheet.rzp.ownerUpiId || '',
-                              );
-                              setCopiedUpi(true);
-                              setTimeout(() => setCopiedUpi(false), 2000);
-                            } catch {
-                              // Clipboard blocked on non-HTTPS LAN URLs; user can copy from field below
-                            }
-                          }}
-                          className="rounded-lg border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-bold text-stone-700"
-                        >
-                          {copiedUpi ? 'Copied!' : 'Copy'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                <div className="mt-4 flex justify-between rounded-2xl bg-stone-50 p-4 text-xs text-stone-700">
+                  <span>Pay To</span>
+                  <strong>{razorpaySheet.rzp.restaurantName}</strong>
                 </div>
 
-                {razorpaySheet.rzp.ownerUpiId || razorpaySheet.rzp.upiQrDataUrl ? (
+                {razorpaySheet.rzp.upiQrDataUrl ? (
                   <div className="mt-4 space-y-3">
-                    {razorpaySheet.rzp.upiQrDataUrl && (
-                      <div className="flex flex-col items-center rounded-2xl border border-stone-200 bg-stone-50 p-4 text-center">
-                        <img
-                          ref={qrImgRef}
-                          src={razorpaySheet.rzp.upiQrDataUrl}
-                          alt="Scan Owner UPI QR to pay"
-                          className="h-44 w-44 rounded-xl border border-stone-200 bg-white object-contain p-1.5"
-                        />
-                        <p className="mt-2 text-xs font-bold text-stone-900">
-                          Scan Owner UPI QR &amp; Pay{' '}
-                          {formatCurrency(
+                    <div className="flex flex-col items-center rounded-2xl border border-stone-200 bg-stone-50 p-4 text-center">
+                      <img
+                        src={razorpaySheet.rzp.upiQrDataUrl}
+                        alt="Scan Payment QR"
+                        className="h-48 w-48 rounded-xl border border-stone-200 bg-white object-contain p-1.5"
+                      />
+                      <p className="mt-2 text-xs font-bold text-stone-900">
+                        Scan QR to Pay{' '}
+                        {formatCurrency(
+                          razorpaySheet.rzp.totalAmount,
+                          restaurant.currencySymbol,
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-stone-500">
+                        Amount is embedded inside this QR. Scan directly or send this QR image to {upiApp}.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!razorpaySheet.rzp.upiQrDataUrl) return;
+                          const amountText = formatCurrency(
                             razorpaySheet.rzp.totalAmount,
                             restaurant.currencySymbol,
-                          )}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-stone-500">
-                          Total amount is embedded in this QR. Scan directly or tap your UPI app below to pay.
-                        </p>
-                      </div>
-                    )}
+                          );
+                          const outcome = await sendQrToPaymentApp({
+                            qrDataUrl: razorpaySheet.rzp.upiQrDataUrl,
+                            restaurantName: razorpaySheet.rzp.restaurantName,
+                            amountText,
+                            upiApp,
+                          });
+                          if (outcome === 'downloaded') {
+                            setQrActionTip(
+                              `QR downloaded as order-payment-qr.png. Open ${upiApp} → Scan any QR → Upload from gallery to pay ${amountText}.`,
+                            );
+                          } else {
+                            setQrActionTip(
+                              `QR shared to ${upiApp}. Complete payment, then tap Confirm Payment & Receipt.`,
+                            );
+                          }
+                        }}
+                        className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
+                      >
+                        Send QR to {upiApp}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!razorpaySheet.rzp.upiQrDataUrl) return;
+                          downloadQrDataUrl(razorpaySheet.rzp.upiQrDataUrl);
+                          setQrActionTip(
+                            `QR saved! Open ${upiApp} → Scan any QR → Upload from gallery.`,
+                          );
+                        }}
+                        className="flex items-center justify-center rounded-2xl border border-blue-600 bg-blue-50 px-3 py-3 text-center text-xs font-extrabold text-blue-800"
+                      >
+                        Save QR Image
+                      </button>
+                    </div>
 
-                    {(razorpaySheet.rzp.upiIntentUrl ||
-                      razorpaySheet.rzp.ownerUpiId ||
-                      razorpaySheet.rzp.upiQrDataUrl) && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const scannedQrUri = await readUpiQrPayloadFromImage(
-                              qrImgRef.current,
-                              razorpaySheet.rzp.totalAmount,
-                            );
-                            const payloadUri =
-                              scannedQrUri ||
-                              razorpaySheet.rzp.upiIntentUrl ||
-                              (razorpaySheet.rzp.ownerUpiId
-                                ? buildUpiIntentUrl({
-                                    ownerUpiId: razorpaySheet.rzp.ownerUpiId,
-                                    restaurantName: razorpaySheet.rzp.restaurantName,
-                                    amount: razorpaySheet.rzp.totalAmount,
-                                    tableNumber,
-                                    upiApp,
-                                  })
-                                : null);
-                            if (!payloadUri) {
-                              setUpiSheetError(
-                                'Could not read UPI ID from this QR. Please scan the QR directly with your UPI app.',
-                              );
-                              return;
-                            }
-                            window.location.href = applyUpiAppScheme(
-                              payloadUri,
-                              upiApp,
-                              upiApp === 'UPI',
-                            );
-                          }}
-                          className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
-                        >
-                          Open {upiApp} App
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const scannedQrUri = await readUpiQrPayloadFromImage(
-                              qrImgRef.current,
-                              razorpaySheet.rzp.totalAmount,
-                            );
-                            const payloadUri =
-                              scannedQrUri ||
-                              razorpaySheet.rzp.upiIntentUrl ||
-                              (razorpaySheet.rzp.ownerUpiId
-                                ? buildUpiIntentUrl({
-                                    ownerUpiId: razorpaySheet.rzp.ownerUpiId,
-                                    restaurantName: razorpaySheet.rzp.restaurantName,
-                                    amount: razorpaySheet.rzp.totalAmount,
-                                    tableNumber,
-                                    upiApp,
-                                    generic: true,
-                                  })
-                                : null);
-                            if (!payloadUri) {
-                              setUpiSheetError(
-                                'Could not read UPI ID from this QR. Please scan the QR directly with your UPI app.',
-                              );
-                              return;
-                            }
-                            window.location.href = applyUpiAppScheme(
-                              payloadUri,
-                              upiApp,
-                              true,
-                            );
-                          }}
-                          className="flex items-center justify-center rounded-2xl border border-blue-600 bg-blue-50 px-3 py-3 text-center text-xs font-extrabold text-blue-800"
-                        >
-                          Any UPI App
-                        </button>
-                      </div>
+                    {qrActionTip && (
+                      <p className="rounded-xl bg-blue-50 px-3 py-2 text-[11px] font-semibold text-blue-900">
+                        {qrActionTip}
+                      </p>
                     )}
                   </div>
                 ) : (
                   <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-                    The restaurant owner hasn&apos;t added a UPI ID or UPI QR yet. Ask
+                    The restaurant owner hasn&apos;t added a UPI QR yet. Ask
                     the owner to add it in the Owner App under <strong>UPI &amp; QR</strong>.
                   </p>
                 )}
@@ -1094,11 +1010,7 @@ export function TableOrderingView({
                   </button>
                   <button
                     type="button"
-                    disabled={
-                      submitting ||
-                      (!razorpaySheet.rzp.ownerUpiId &&
-                        !razorpaySheet.rzp.upiQrDataUrl)
-                    }
+                    disabled={submitting || !razorpaySheet.rzp.upiQrDataUrl}
                     onClick={async () => {
                       setUpiSheetError(null);
                       setSubmitting(true);

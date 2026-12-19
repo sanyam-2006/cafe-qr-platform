@@ -32,18 +32,22 @@ const orderItemsInputSchema = z
   )
   .min(1);
 
-const placeOrderSchema = z.object({
-  customerName: z.string().trim().min(1).max(80),
-  customerMobile: z.string().trim().min(6).max(20),
-  adultsCount: z.number().int().min(1).max(50),
-  childrenCount: z.number().int().min(0).max(50).default(0),
-  paymentSource: z.enum(['CASH', 'ONLINE']),
-  upiApp: z.string().trim().max(40).optional(),
-  razorpayOrderId: z.string().trim().optional(),
-  razorpayPaymentId: z.string().trim().optional(),
-  razorpaySignature: z.string().trim().optional(),
-  items: orderItemsInputSchema,
-});
+const placeOrderSchema = z
+  .object({
+    customerName: z.string().trim().min(1).max(80),
+    customerMobile: z.string().trim().min(6).max(20),
+    adultsCount: z.number().int().min(0).max(50),
+    childrenCount: z.number().int().min(0).max(50).default(0),
+    paymentSource: z.enum(['CASH', 'ONLINE']),
+    upiApp: z.string().trim().max(40).optional(),
+    razorpayOrderId: z.string().trim().optional(),
+    razorpayPaymentId: z.string().trim().optional(),
+    razorpaySignature: z.string().trim().optional(),
+    items: orderItemsInputSchema,
+  })
+  .refine((data) => data.adultsCount + data.childrenCount >= 1, {
+    message: 'At least 1 guest (adult or child) is required',
+  });
 
 publicRouter.get('/restaurants', async (_req, res) => {
   const restaurants = await prisma.restaurant.findMany({
@@ -337,9 +341,7 @@ publicRouter.post(
       ...rzpOrder,
       totalAmount,
       restaurantName: restaurant.name,
-      ownerUpiId: restaurant.ownerUpiId,
       upiQrDataUrl,
-      upiIntentUrl: finalUpiUri,
     });
   },
 );

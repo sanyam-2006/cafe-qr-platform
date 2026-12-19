@@ -286,11 +286,11 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     const rzpJson = (await rzpRes.json()) as {
       mode: string;
       razorpayOrderId: string;
-      ownerUpiId: string;
+      upiQrDataUrl: string | null;
     };
     assert.equal(rzpJson.mode, 'DEMO');
     assert.ok(rzpJson.razorpayOrderId.startsWith('order_demo_'));
-    assert.equal(rzpJson.ownerUpiId, 'brewhaven@okaxis');
+    assert.ok(rzpJson.upiQrDataUrl?.startsWith('data:image/png;base64,'));
 
     // 6d. Online UPI order succeeds directly without UTR when Razorpay keys are unset, marks PAID + RESERVED
     const onlineOrderRes = await fetch(
