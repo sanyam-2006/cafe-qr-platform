@@ -371,6 +371,7 @@ export function TableOrderingView({
     try {
       setSubmitting(true);
       if (paymentSource === 'CASH') {
+        setRazorpaySheet(null);
         await finalizeOrder({ items });
         return;
       }
@@ -811,7 +812,10 @@ export function TableOrderingView({
                     <div className="grid grid-cols-2 gap-3">
                       <button
                         type="button"
-                        onClick={() => setPaymentSource('CASH')}
+                        onClick={() => {
+                          setPaymentSource('CASH');
+                          setRazorpaySheet(null);
+                        }}
                         className={`flex flex-col items-start rounded-2xl border-2 p-3.5 text-left transition ${
                           paymentSource === 'CASH'
                             ? 'border-amber-600 bg-amber-50'
@@ -828,7 +832,7 @@ export function TableOrderingView({
                           Cash
                         </span>
                         <span className="text-[11px] text-stone-500">
-                          Pay cash at table/counter
+                          Notify owner &amp; pay cash at table
                         </span>
                       </button>
 
@@ -848,10 +852,10 @@ export function TableOrderingView({
                           )}
                         </div>
                         <span className="mt-2 text-sm font-bold text-stone-900">
-                          Online (UPI / Razorpay)
+                          Online (UPI / QR)
                         </span>
                         <span className="text-[11px] text-stone-500">
-                          Select UPI app &amp; pay via Razorpay
+                          Scan QR or open UPI app
                         </span>
                       </button>
                     </div>
@@ -861,7 +865,7 @@ export function TableOrderingView({
                     <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
                       <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900">
                         <Smartphone className="h-4 w-4" />
-                        Select UPI App (Processed by Razorpay)
+                        Select UPI App (QR &amp; Direct Pay)
                       </div>
                       <div className="grid grid-cols-4 gap-2">
                         {(['GPay', 'PhonePe', 'Paytm', 'UPI'] as const).map((app) => (
@@ -900,10 +904,12 @@ export function TableOrderingView({
                     style={{ backgroundColor: restaurant.primaryColor }}
                   >
                     {submitting
-                      ? 'Opening Razorpay...'
+                      ? paymentSource === 'CASH'
+                        ? 'Sending Cash Order to Owner...'
+                        : `Opening ${upiApp} QR...`
                       : paymentSource === 'CASH'
                         ? `Continue with Cash • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`
-                        : `Pay via ${upiApp} (Razorpay) • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`}
+                        : `Pay via ${upiApp} QR • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`}
                   </button>
                 </form>
               </div>
