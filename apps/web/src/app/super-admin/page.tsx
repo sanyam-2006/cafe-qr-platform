@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { RestaurantBranding } from '@cafe-qr/shared';
 import { ArrowLeft, Plus, Store } from 'lucide-react';
-import { API_BASE_URL } from '@/lib/api';
+import { getApiBaseUrl } from '@/lib/api';
 
 type AdminRestaurant = RestaurantBranding & {
   counts: { tables: number; orders: number; menuItems: number };
@@ -29,7 +29,7 @@ export default function SuperAdminPage() {
   const loadRestaurants = useCallback(async () => {
     try {
       setError(null);
-      const res = await fetch(`${API_BASE_URL}/api/admin/restaurants`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/admin/restaurants`, {
         headers: { 'x-super-admin-key': adminKey },
       });
       if (!res.ok) throw new Error('Invalid Super Admin key or API offline');
@@ -49,7 +49,7 @@ export default function SuperAdminPage() {
     setCreatedMsg(null);
     setError(null);
 
-    const res = await fetch(`${API_BASE_URL}/api/admin/restaurants`, {
+    const res = await fetch(`${getApiBaseUrl()}/api/admin/restaurants`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

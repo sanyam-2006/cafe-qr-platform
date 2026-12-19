@@ -5,15 +5,22 @@ import type {
   TableScanState,
 } from '@cafe-qr/shared';
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+export function getApiBaseUrl(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL;
+  }
+  if (typeof window !== 'undefined') {
+    return `${window.location.protocol}//${window.location.hostname}:4000`;
+  }
+  return 'http://localhost:4000';
+}
 
 export function getSessionStorageKey(slug: string, tableNumber: number): string {
   return `cafe_qr_session:${slug}:${tableNumber}`;
 }
 
 export async function fetchPublicRestaurants(): Promise<RestaurantBranding[]> {
-  const res = await fetch(`${API_BASE_URL}/api/public/restaurants`, {
+  const res = await fetch(`${getApiBaseUrl()}/api/public/restaurants`, {
     cache: 'no-store',
   });
   if (!res.ok) throw new Error('Failed to load restaurants');
@@ -31,7 +38,7 @@ export async function scanTableQr(
     headers['x-table-session'] = sessionToken;
   }
   const res = await fetch(
-    `${API_BASE_URL}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan`,
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan`,
     { headers, cache: 'no-store' },
   );
   if (!res.ok) {
@@ -54,7 +61,7 @@ export async function placeCustomerOrder(
   },
 ): Promise<{ sessionToken: string; order: OrderDTO }> {
   const res = await fetch(
-    `${API_BASE_URL}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/orders`,
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/orders`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import {
@@ -325,3 +326,108 @@ publicRouter.post(
     }
   },
 );
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+publicRouter.get('/restaurants/:slug/print-qrs', async (req, res) => {
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { slug: String(req.params.slug) },
+  });
+  if (!restaurant) {
+    res.status(404).send('Restaurant not found');
+    return;
+  }
+
+  const singleTableNum =
+    typeof req.query.table === 'string'
+      ? Number.parseInt(req.query.table, 10)
+      : NaN;
+
+  const tables = await prisma.diningTable.findMany({
+    where: {
+      restaurantId: restaurant.id,
+      ...(Number.isInteger(singleTableNum) && singleTableNum > 0
+        ? { tableNumber: singleTableNum }
+        : {}),
+    },
+    orderBy: { tableNumber: 'asc' },
+  });
+
+  if (tables.length === 0) {
+    res.status(404).send('No tables found to print');
+    return;
+  }
+
+  const rawWebBase =
+    typeof req.query.webBase === 'string' && req.query.webBase.trim()
+      ? req.query.webBase.trim().replace(/\/+$/, '')
+      : process.env.CLIENT_ORIGIN || 'http://localhost:3000';
+
+  const cardsHtml = (
+    await Promise.all(
+      tables.map(async (table) => {
+        const tableUrl = `${rawWebBase}/r/${restaurant.slug}/t/${table.tableNumber}`;
+        const svg = await QRCode.toString(tableUrl, {
+          type: 'svg',
+          width: 210,
+          margin: 1,
+        });
+        return `
+          <div class="qr-card">
+            <div class="brand-pill">${escapeHtml(restaurant.name)}</div>
+            <h2>Table #${table.tableNumber}</h2>
+            <p class="subtitle">Scan with any camera to view menu, order & pay</p>
+            <div class="qr-wrap">${svg}</div>
+            <p class="url">${escapeHtml(tableUrl)}</p>
+            <div class="footer">ID: ${escapeHtml(restaurant.restaurantCode)}</div>
+          </div>
+        `;
+      }),
+    )
+  ).join('');
+
+  res.type('html').send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(restaurant.name)} — Printable Table QR Codes</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { font-family: Inter, system-ui, sans-serif; margin: 0; padding: 24px; background: #f5f5f4; color: #1c1917; }
+      .toolbar { max-width: 960px; margin: 0 auto 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #fff; padding: 14px 18px; border-radius: 14px; border: 1px solid #e7e5e4; }
+      .print-btn { background: ${escapeHtml(restaurant.primaryColor)}; color: #fff; border: none; border-radius: 10px; padding: 10px 18px; font-weight: 800; font-size: 14px; cursor: pointer; }
+      .grid { max-width: 960px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+      .qr-card { background: #fff; border: 2px dashed #d6d3d1; border-radius: 18px; padding: 20px 16px; text-align: center; break-inside: avoid; page-break-inside: avoid; }
+      .brand-pill { display: inline-block; background: ${escapeHtml(restaurant.primaryColor)}; color: #fff; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+      h2 { margin: 10px 0 4px; font-size: 24px; font-weight: 900; }
+      .subtitle { margin: 0 0 12px; font-size: 12px; color: #57534e; }
+      .qr-wrap { display: inline-block; padding: 8px; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; }
+      .qr-wrap svg { display: block; width: 190px; height: 190px; }
+      .url { margin: 10px 0 4px; font-size: 10px; color: #78716c; word-break: break-all; }
+      .footer { font-size: 11px; font-weight: 700; color: #44403c; }
+      @media print {
+        body { background: #fff; padding: 8mm; }
+        .toolbar { display: none; }
+        .grid { grid-template-columns: repeat(2, 1fr); gap: 10mm; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <div>
+        <strong>${escapeHtml(restaurant.name)} — Printable Paper QR Sheet</strong>
+        <div style="font-size:12px; color:#57534e;">Ready to print on A4/Letter paper and place on tables</div>
+      </div>
+      <button class="print-btn" onclick="window.print()">Print on Paper</button>
+    </div>
+    <div class="grid">${cardsHtml}</div>
+  </body>
+</html>`);
+});

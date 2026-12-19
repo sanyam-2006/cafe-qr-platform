@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Linking,
   Modal,
   NativeModules,
   SafeAreaView,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -24,6 +26,7 @@ import {
   type RestaurantBranding,
 } from '@cafe-qr/shared';
 import { io } from 'socket.io-client';
+import { QrCodeMatrix } from './src/components/QrCodeMatrix';
 import { loginMobileOwner, mobileApi, type DateFilterParams } from './src/lib/api';
 
 function isoDateOffset(daysOffset = 0): string {
@@ -38,7 +41,7 @@ import {
   showLocalOrderNotification,
 } from './src/lib/notifications';
 
-type MobileTab = 'orders' | 'menu' | 'analytics' | 'streaks';
+type MobileTab = 'orders' | 'tables' | 'menu' | 'analytics' | 'streaks';
 type OrderViewFilter = 'current' | 'completed' | 'all';
 
 interface MobileNotificationItem {
@@ -67,6 +70,9 @@ function getDefaultApiUrl(): string {
 
 export default function App() {
   const [baseUrl, setBaseUrl] = useState(getDefaultApiUrl);
+  const [webBaseUrl, setWebBaseUrl] = useState(() =>
+    getDefaultApiUrl().replace(':4000', ':3000'),
+  );
   const [restaurantCode, setRestaurantCode] = useState('RST-1001');
   const [email, setEmail] = useState('owner@brewhaven.cafe');
   const [password, setPassword] = useState('password123');
@@ -472,8 +478,9 @@ export default function App() {
         {(
           [
             ['orders', 'Orders'],
+            ['tables', 'QRs'],
             ['menu', 'Menu'],
-            ['analytics', 'Dashboard'],
+            ['analytics', 'Stats'],
             ['streaks', 'Streaks'],
           ] as Array<[MobileTab, string]>
         ).map(([key, label]) => (
@@ -817,6 +824,120 @@ export default function App() {
           </View>
         )}
 
+        {tab === 'tables' && (
+          <View style={{ gap: 12 }}>
+            <View style={styles.card}>
+              <Text style={styles.title}>Table QR Codes & Paper Print</Text>
+              <Text style={styles.mutedText}>
+                Print QR codes on paper so customers scan with any camera
+              </Text>
+              <Text style={styles.label}>Customer Website URL</Text>
+              <TextInput
+                value={webBaseUrl}
+                onChangeText={setWebBaseUrl}
+                style={styles.input}
+                autoCapitalize="none"
+              />
+              <View style={[styles.etaRow, { marginTop: 12 }]}>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const cleanWeb = webBaseUrl.trim().replace(/\/+$/, '');
+                    const cleanApi = baseUrl.trim().replace(/\/+$/, '');
+                    const printUrl = `${cleanApi}/api/public/restaurants/${encodeURIComponent(
+                      restaurant.slug,
+                    )}/print-qrs?webBase=${encodeURIComponent(cleanWeb)}`;
+                    void Linking.openURL(printUrl);
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Print All Tables on Paper</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() =>
+                    void mobileApi.addTable(baseUrl, token).then((res) =>
+                      setTables((prev) => [...prev, res.table]),
+                    )
+                  }
+                >
+                  <Text style={styles.etaChipText}>+ Add Table</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {tables.map((t) => {
+              const cleanWeb = webBaseUrl.trim().replace(/\/+$/, '');
+              const cleanApi = baseUrl.trim().replace(/\/+$/, '');
+              const tableUrl = `${cleanWeb}/r/${restaurant.slug}/t/${t.tableNumber}`;
+              const printUrl = `${cleanApi}/api/public/restaurants/${encodeURIComponent(
+                restaurant.slug,
+              )}/print-qrs?webBase=${encodeURIComponent(cleanWeb)}&table=${t.tableNumber}`;
+              const isReserved = t.status === 'RESERVED';
+
+              return (
+                <View key={t.id} style={styles.card}>
+                  <View style={[styles.rowBetween, { marginBottom: 10 }]}>
+                    <Text style={styles.badgeDark}>Table #{t.tableNumber}</Text>
+                    <Text
+                      style={isReserved ? styles.badgeCash : styles.badgeOnline}
+                    >
+                      {t.status}
+                    </Text>
+                  </View>
+
+                  <QrCodeMatrix value={tableUrl} size={148} />
+
+                  <Text
+                    style={[
+                      styles.mutedText,
+                      { textAlign: 'center', marginTop: 8 },
+                    ]}
+                  >
+                    {tableUrl}
+                  </Text>
+
+                  <View style={[styles.etaRow, { justifyContent: 'center' }]}>
+                    <TouchableOpacity
+                      style={styles.etaChip}
+                      onPress={() => void Linking.openURL(printUrl)}
+                    >
+                      <Text style={styles.etaChipText}>Print on Paper</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.etaChip}
+                      onPress={() =>
+                        void Share.share({
+                          message: `${restaurant.name} — Table #${t.tableNumber} QR Link:\n${tableUrl}`,
+                        })
+                      }
+                    >
+                      <Text style={styles.etaChipText}>Share Link</Text>
+                    </TouchableOpacity>
+                    {isReserved && (
+                      <TouchableOpacity
+                        style={styles.etaChip}
+                        onPress={() =>
+                          void mobileApi
+                            .freeTable(baseUrl, token, t.id)
+                            .then((res) =>
+                              setTables((prev) =>
+                                prev.map((x) =>
+                                  x.id === t.id ? res.table : x,
+                                ),
+                              ),
+                            )
+                        }
+                      >
+                        <Text style={styles.etaChipText}>Free Table</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
         {tab === 'streaks' && (
           <View style={{ gap: 12 }}>
             <Text style={styles.sectionTitle}>Top Regular Customer Streak</Text>
@@ -831,31 +952,6 @@ export default function App() {
                   </Text>
                 </View>
                 <Text style={styles.badgeCash}>{s.currentStreak}d streak</Text>
-              </View>
-            ))}
-
-            <Text style={styles.sectionTitle}>Tables Status</Text>
-            {tables.map((t) => (
-              <View key={t.id} style={[styles.card, styles.rowBetween]}>
-                <Text style={styles.cardTitle}>
-                  Table #{t.tableNumber} ({t.status})
-                </Text>
-                {t.status === 'RESERVED' && (
-                  <TouchableOpacity
-                    style={styles.etaChip}
-                    onPress={() =>
-                      void mobileApi
-                        .freeTable(baseUrl, token, t.id)
-                        .then((res) =>
-                          setTables((prev) =>
-                            prev.map((x) => (x.id === t.id ? res.table : x)),
-                          ),
-                        )
-                    }
-                  >
-                    <Text style={styles.etaChipText}>Free Table</Text>
-                  </TouchableOpacity>
-                )}
               </View>
             ))}
           </View>

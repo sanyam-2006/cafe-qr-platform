@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import {
-  API_BASE_URL,
+  getApiBaseUrl,
   getSessionStorageKey,
   placeCustomerOrder,
   scanTableQr,
@@ -83,7 +83,7 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
   const restaurantId = scanState?.restaurant.id;
   useEffect(() => {
     if (!restaurantId) return;
-    const socket = io(API_BASE_URL, { transports: ['websocket', 'polling'] });
+    const socket = io(getApiBaseUrl(), { transports: ['websocket', 'polling'] });
 
     socket.on('connect', () => {
       socket.emit(SOCKET_EVENTS.JOIN_TABLE, { restaurantId, tableNumber });

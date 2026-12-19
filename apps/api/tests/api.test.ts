@@ -268,5 +268,15 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       totalOrders: number;
     };
     assert.equal(emptyAnalyticsJson.totalOrders, 0);
+
+    // 9. Printable paper QR sheet returns SVG QR HTML for table 1
+    const printRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/print-qrs?table=1&webBase=http://192.168.1.50:3000`,
+    );
+    assert.equal(printRes.status, 200);
+    const printHtml = await printRes.text();
+    assert.ok(printHtml.includes('Table #1'));
+    assert.ok(printHtml.includes('<svg'));
+    assert.ok(printHtml.includes('http://192.168.1.50:3000/r/brew-haven/t/1'));
   });
 });

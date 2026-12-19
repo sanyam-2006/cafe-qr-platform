@@ -14,12 +14,14 @@
     "expo": "~58.1.4",
     "expo-notifications": "~58.1.12",
     "expo-status-bar": "~58.0.6",
+    "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-native": "0.88.2",
     "socket.io-client": "^4.8.1"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "~19.3.0",
     "typescript": "^5.7.2"
   }

@@ -110,6 +110,11 @@ export const mobileApi = {
     ),
   getTables: (baseUrl: string, token: string) =>
     mobileFetch<{ tables: DiningTableDTO[] }>(baseUrl, '/api/owner/tables', token),
+  addTable: (baseUrl: string, token: string) =>
+    mobileFetch<{ table: DiningTableDTO }>(baseUrl, '/api/owner/tables', token, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   freeTable: (baseUrl: string, token: string, tableId: string) =>
     mobileFetch<{ table: DiningTableDTO }>(
       baseUrl,
