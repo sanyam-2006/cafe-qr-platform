@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { RestaurantBranding } from '@cafe-qr/shared';
 import { Monitor } from 'lucide-react';
-import { loginOwner } from '../lib/api';
+import { loginOwner, WEB_BASE_URL } from '../lib/api';
 
 interface OwnerLoginProps {
   onSuccess: (session: {
@@ -186,6 +186,25 @@ export function OwnerLogin({ onSuccess }: OwnerLoginProps) {
             Fill Spice Garden (RST-1002)
           </button>
         </div>
+
+        <p
+          style={{
+            margin: '12px 0 0',
+            textAlign: 'center',
+            fontSize: 11,
+            color: '#78716c',
+          }}
+        >
+          Admin? Create a new Café &amp; Restaurant ID at{' '}
+          <a
+            href={`${WEB_BASE_URL}/super-admin`}
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: '#7c2d12', fontWeight: 700 }}
+          >
+            {WEB_BASE_URL}/super-admin
+          </a>
+        </p>
       </form>
     </div>
   );

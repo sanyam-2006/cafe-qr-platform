@@ -17,8 +17,10 @@ import {
   Bell,
   Clock,
   CreditCard,
+  Download,
   Flame,
   LogOut,
+  Printer,
   QrCode,
   Receipt,
   Users,
@@ -29,7 +31,11 @@ import {
 import { io } from 'socket.io-client';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
 import { MenuManagerPanel } from './components/MenuManagerPanel';
-import { OrdersPanel } from './components/OrdersPanel';
+import {
+  downloadDesktopReceipt,
+  OrdersPanel,
+  printDesktopReceipt,
+} from './components/OrdersPanel';
 import { OwnerLogin } from './components/OwnerLogin';
 import { StreaksPanel } from './components/StreaksPanel';
 import { TablesQrPanel } from './components/TablesQrPanel';
@@ -412,7 +418,9 @@ export function App() {
                 }}
               >
                 {popupOrder.paymentSource === 'CASH' ? <Wallet size={14} /> : <CreditCard size={14} />}
-                {popupOrder.paymentSource === 'CASH' ? 'CASH • COLLECT AT TABLE' : 'ONLINE • PAID'}
+                {popupOrder.paymentSource === 'CASH'
+                  ? 'CASH • COLLECT AT TABLE'
+                  : `${popupOrder.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
               </span>
             </div>
 
@@ -466,6 +474,32 @@ export function App() {
               >
                 Open Orders
               </button>
+              {popupOrder.paymentStatus === 'PAID' && (
+                <>
+                  <button
+                    onClick={() => downloadDesktopReceipt(restaurant, popupOrder)}
+                    style={{
+                      ...miniBtnStyle,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <Download size={12} /> Download Receipt
+                  </button>
+                  <button
+                    onClick={() => printDesktopReceipt(restaurant, popupOrder)}
+                    style={{
+                      ...miniBtnStyle,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <Printer size={12} /> Print
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

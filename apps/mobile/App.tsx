@@ -469,6 +469,30 @@ export default function App() {
               >
                 <Text style={styles.greenBtnText}>View in Current Orders</Text>
               </TouchableOpacity>
+
+              {popupOrder.paymentStatus === 'PAID' && (
+                <View style={[styles.etaRow, { marginTop: 10 }]}>
+                  <TouchableOpacity
+                    style={styles.etaChip}
+                    onPress={() => {
+                      const cleanApi = baseUrl.trim().replace(/\/+$/, '');
+                      const url = `${cleanApi}/api/owner/orders/${popupOrder.id}/receipt?download=1&token=${encodeURIComponent(token)}`;
+                      void Linking.openURL(url);
+                    }}
+                  >
+                    <Text style={styles.etaChipText}>Download Receipt</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.etaChip}
+                    onPress={() => {
+                      setReceiptOrder(popupOrder);
+                      setPopupOrder(null);
+                    }}
+                  >
+                    <Text style={styles.etaChipText}>View Receipt</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -527,6 +551,38 @@ export default function App() {
                   restaurant.currencySymbol,
                 )}
               </Text>
+
+              <View style={[styles.etaRow, { marginTop: 14 }]}>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const cleanApi = baseUrl.trim().replace(/\/+$/, '');
+                    const url = `${cleanApi}/api/owner/orders/${receiptOrder.id}/receipt?download=1&token=${encodeURIComponent(token)}`;
+                    void Linking.openURL(url);
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Download Receipt</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.etaChip}
+                  onPress={() => {
+                    const lines = receiptOrder.items
+                      .map(
+                        (i) =>
+                          `${i.quantity}x ${i.name} - ${formatCurrency(
+                            i.unitPrice * i.quantity,
+                            restaurant.currencySymbol,
+                          )}`,
+                      )
+                      .join('\n');
+                    void Share.share({
+                      message: `${restaurant.name} (${restaurant.restaurantCode})\nReceipt #${receiptOrder.id.slice(-8).toUpperCase()} • Table #${receiptOrder.tableNumber}\nGuest: ${receiptOrder.customerName} (${receiptOrder.customerMobile})\nMethod: ${receiptOrder.paymentMethodDetail || receiptOrder.paymentSource}\n${lines}\nTotal Paid: ${formatCurrency(receiptOrder.totalAmount, restaurant.currencySymbol)}`,
+                    });
+                  }}
+                >
+                  <Text style={styles.etaChipText}>Share Receipt</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         )}
@@ -743,12 +799,24 @@ export default function App() {
               )}
 
               {order.paymentStatus === 'PAID' && (
-                <TouchableOpacity
-                  style={[styles.etaChip, { marginTop: 8, alignSelf: 'flex-start' }]}
-                  onPress={() => setReceiptOrder(order)}
-                >
-                  <Text style={styles.etaChipText}>View Paid Receipt</Text>
-                </TouchableOpacity>
+                <View style={[styles.etaRow, { marginTop: 8 }]}>
+                  <TouchableOpacity
+                    style={styles.etaChip}
+                    onPress={() => setReceiptOrder(order)}
+                  >
+                    <Text style={styles.etaChipText}>View Paid Receipt</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.etaChip}
+                    onPress={() => {
+                      const cleanApi = baseUrl.trim().replace(/\/+$/, '');
+                      const url = `${cleanApi}/api/owner/orders/${order.id}/receipt?download=1&token=${encodeURIComponent(token)}`;
+                      void Linking.openURL(url);
+                    }}
+                  >
+                    <Text style={styles.etaChipText}>Download Receipt</Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
           ))}

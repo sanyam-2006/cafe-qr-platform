@@ -4,6 +4,7 @@ import type { AnalyticsPeriod } from '@cafe-qr/shared';
 import {
   requireOwnerAuth,
   signOwnerToken,
+  verifyOwnerToken,
   verifyPassword,
   type AuthedRequest,
 } from '../lib/auth';
@@ -78,6 +79,131 @@ ownerRouter.post('/login', async (req, res) => {
       email: owner.email,
     },
   });
+});
+
+function escapeReceiptHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Supports both Authorization header and ?token= query param for mobile browser file download
+ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
+  const header = req.headers.authorization;
+  const rawToken = header?.startsWith('Bearer ')
+    ? header.slice(7)
+    : typeof req.query.token === 'string'
+      ? req.query.token
+      : '';
+
+  if (!rawToken) {
+    res.status(401).json({ error: 'Missing owner authorization token' });
+    return;
+  }
+
+  let ownerPayload;
+  try {
+    ownerPayload = verifyOwnerToken(rawToken);
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired owner token' });
+    return;
+  }
+
+  const [restaurant, order] = await Promise.all([
+    prisma.restaurant.findUnique({ where: { id: ownerPayload.restaurantId } }),
+    prisma.order.findFirst({
+      where: {
+        id: String(req.params.orderId),
+        restaurantId: ownerPayload.restaurantId,
+      },
+      include: { items: true },
+    }),
+  ]);
+
+  if (!restaurant || !order) {
+    res.status(404).send('Order or restaurant not found');
+    return;
+  }
+  if (order.paymentStatus !== 'PAID') {
+    res.status(400).send('Receipt is available once payment is completed');
+    return;
+  }
+
+  const receiptNo = order.id.slice(-8).toUpperCase();
+  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString();
+  const methodLabel =
+    order.paymentMethodDetail ||
+    (order.paymentSource === 'CASH' ? 'CASH' : 'UPI (Razorpay)');
+
+  const rowsHtml = order.items
+    .map(
+      (i) => `
+      <tr>
+        <td>${escapeReceiptHtml(i.name)} × ${i.quantity}</td>
+        <td style="text-align:right;font-weight:700;">${escapeReceiptHtml(
+          restaurant.currencySymbol,
+        )}${(i.unitPrice * i.quantity).toFixed(2).replace(/\.00$/, '')}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Receipt #${escapeReceiptHtml(receiptNo)}</title>
+    <style>
+      body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 24px; color: #1c1917; }
+      .box { max-width: 400px; margin: 0 auto; border: 1px dashed #a8a29e; border-radius: 12px; padding: 20px; }
+      h1 { margin: 0; font-size: 18px; text-align: center; }
+      .sub { text-align: center; font-size: 11px; color: #57534e; margin-top: 4px; }
+      .hr { border-top: 1px dashed #d6d3d1; margin: 12px 0; }
+      table { width: 100%; font-size: 12px; border-collapse: collapse; }
+      td { padding: 4px 0; }
+      .total { font-size: 15px; font-weight: 900; display: flex; justify-content: space-between; }
+      .paid { text-align: center; margin-top: 12px; padding: 6px; background: #dcfce7; color: #166534; font-weight: 800; border-radius: 8px; font-size: 12px; }
+      @media print { .no-print { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div class="box">
+      <h1>${escapeReceiptHtml(restaurant.name)}</h1>
+      <div class="sub">${escapeReceiptHtml(restaurant.address || '')} • ID: ${escapeReceiptHtml(restaurant.restaurantCode)}</div>
+      <div class="hr"></div>
+      <div style="font-size:12px; line-height:1.6;">
+        <div><strong>Receipt #:</strong> ${escapeReceiptHtml(receiptNo)}</div>
+        <div><strong>Table:</strong> #${order.tableNumber}</div>
+        <div><strong>Guest:</strong> ${escapeReceiptHtml(order.customerName)} (${escapeReceiptHtml(order.customerMobile)})</div>
+        <div><strong>Party:</strong> ${order.adultsCount} Adults, ${order.childrenCount} Children</div>
+        <div><strong>Method:</strong> ${escapeReceiptHtml(methodLabel)}</div>
+        ${order.razorpayPaymentId ? `<div><strong>Txn ID:</strong> ${escapeReceiptHtml(order.razorpayPaymentId)}</div>` : ''}
+        ${order.paymentSource === 'ONLINE' && restaurant.ownerUpiId ? `<div><strong>Settled To:</strong> ${escapeReceiptHtml(restaurant.ownerUpiId)}</div>` : ''}
+        <div><strong>Paid At:</strong> ${escapeReceiptHtml(paidTime)}</div>
+      </div>
+      <div class="hr"></div>
+      <table>${rowsHtml}</table>
+      <div class="hr"></div>
+      <div class="total">
+        <span>TOTAL PAID</span>
+        <span>${escapeReceiptHtml(restaurant.currencySymbol)}${order.totalAmount.toFixed(2).replace(/\.00$/, '')}</span>
+      </div>
+      <div class="paid">PAYMENT COMPLETED • PAID</div>
+    </div>
+    <div class="no-print" style="text-align:center; margin-top:16px;">
+      <button onclick="window.print()" style="padding:10px 18px;font-weight:800;cursor:pointer;">Print / Save PDF</button>
+    </div>
+  </body>
+</html>`;
+
+  if (req.query.download === '1') {
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="receipt-${restaurant.restaurantCode}-T${order.tableNumber}-${receiptNo}.html"`,
+    );
+  }
+  res.type('html').send(html);
 });
 
 ownerRouter.use(requireOwnerAuth);

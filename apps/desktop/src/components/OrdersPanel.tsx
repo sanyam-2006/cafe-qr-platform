@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Download,
   Printer,
   Users,
   Wallet,
@@ -369,7 +370,25 @@ export function OrdersPanel({
               </div>
             )}
             {order.paymentStatus === 'PAID' && (
-              <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+              <div
+                style={{
+                  marginTop: 10,
+                  display: 'flex',
+                  justifyContent: 'flex-end',
+                  gap: 8,
+                }}
+              >
+                <button
+                  onClick={() => downloadDesktopReceipt(restaurant, order)}
+                  style={{
+                    ...secondaryActionStyle,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Download size={13} /> Download Receipt
+                </button>
                 <button
                   onClick={() => printDesktopReceipt(restaurant, order)}
                   style={{
@@ -390,12 +409,12 @@ export function OrdersPanel({
   );
 }
 
-function printDesktopReceipt(
+function buildDesktopReceiptHtml(
   restaurant: RestaurantBranding,
   order: OrderDTO,
-): void {
-  const win = window.open('', '_blank', 'width=440,height=640');
-  if (!win) return;
+  autoPrint: boolean,
+): string {
+  const receiptNo = order.id.slice(-8).toUpperCase();
   const rows = order.items
     .map(
       (i) =>
@@ -405,23 +424,52 @@ function printDesktopReceipt(
         )}</td></tr>`,
     )
     .join('');
-  win.document.write(`<!doctype html><html><body style="font-family:monospace;padding:20px;">
-    <h2 style="margin:0;text-align:center">${restaurant.name}</h2>
-    <p style="text-align:center;font-size:12px">ID: ${restaurant.restaurantCode} • Table #${order.tableNumber}</p>
-    <hr/>
-    <p style="font-size:12px">Receipt: ${order.id.slice(-8).toUpperCase()}<br/>
-    Guest: ${order.customerName} (${order.customerMobile})<br/>
-    Party: ${order.adultsCount} Adults, ${order.childrenCount} Children<br/>
-    Method: ${order.paymentMethodDetail || order.paymentSource}<br/>
-    ${order.razorpayPaymentId ? `Txn ID: ${order.razorpayPaymentId}<br/>` : ''}
-    Paid: ${new Date(order.paidAt || order.updatedAt).toLocaleString()}</p>
-    <hr/>
-    <table style="width:100%;font-size:12px">${rows}</table>
-    <hr/>
-    <h3>Total Paid: ${formatCurrency(order.totalAmount, restaurant.currencySymbol)}</h3>
-    <script>window.print()</script>
-  </body></html>`);
+
+  return `<!doctype html><html><body style="font-family:monospace;padding:24px;color:#1c1917;">
+    <div style="max-width:380px;margin:0 auto;border:1px dashed #a8a29e;border-radius:12px;padding:18px;">
+      <h2 style="margin:0;text-align:center">${restaurant.name}</h2>
+      <p style="text-align:center;font-size:12px;margin:4px 0 0;">ID: ${restaurant.restaurantCode} • Table #${order.tableNumber}</p>
+      <hr/>
+      <p style="font-size:12px;line-height:1.6;">Receipt #: <strong>${receiptNo}</strong><br/>
+      Guest: ${order.customerName} (${order.customerMobile})<br/>
+      Party: ${order.adultsCount} Adults, ${order.childrenCount} Children<br/>
+      Method: ${order.paymentMethodDetail || order.paymentSource}<br/>
+      ${order.razorpayPaymentId ? `Txn ID: ${order.razorpayPaymentId}<br/>` : ''}
+      ${order.paymentSource === 'ONLINE' && restaurant.ownerUpiId ? `Settled To: ${restaurant.ownerUpiId}<br/>` : ''}
+      Paid At: ${new Date(order.paidAt || order.updatedAt).toLocaleString()}</p>
+      <hr/>
+      <table style="width:100%;font-size:12px">${rows}</table>
+      <hr/>
+      <h3 style="display:flex;justify-content:space-between;margin:8px 0 0;"><span>Total Paid</span><span>${formatCurrency(order.totalAmount, restaurant.currencySymbol)}</span></h3>
+      <p style="text-align:center;margin:12px 0 0;padding:6px;background:#dcfce7;color:#166534;font-weight:800;border-radius:8px;font-size:12px;">PAYMENT COMPLETED • PAID</p>
+    </div>
+    ${autoPrint ? '<script>window.print()</script>' : ''}
+  </body></html>`;
+}
+
+export function printDesktopReceipt(
+  restaurant: RestaurantBranding,
+  order: OrderDTO,
+): void {
+  const win = window.open('', '_blank', 'width=440,height=660');
+  if (!win) return;
+  win.document.write(buildDesktopReceiptHtml(restaurant, order, true));
   win.document.close();
+}
+
+export function downloadDesktopReceipt(
+  restaurant: RestaurantBranding,
+  order: OrderDTO,
+): void {
+  const html = buildDesktopReceiptHtml(restaurant, order, false);
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const receiptNo = order.id.slice(-8).toUpperCase();
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `receipt-${restaurant.restaurantCode}-T${order.tableNumber}-${receiptNo}.html`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 const cardStyle: React.CSSProperties = {

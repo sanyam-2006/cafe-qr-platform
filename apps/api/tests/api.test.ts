@@ -262,6 +262,17 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     };
     assert.equal(receiptJson.order.paymentStatus, 'PAID');
 
+    // 6b2. Owner can download paid receipt HTML with attachment disposition
+    const ownerReceiptRes = await fetch(
+      `${baseUrl}/api/owner/orders/${orderId}/receipt?download=1&token=${encodeURIComponent(ownerToken)}`,
+    );
+    assert.equal(ownerReceiptRes.status, 200);
+    assert.ok(
+      ownerReceiptRes.headers
+        .get('content-disposition')
+        ?.includes('attachment;'),
+    );
+
     // 6c. Razorpay UPI order creation returns DEMO payload when keys are unset
     const rzpRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/razorpay-order`,

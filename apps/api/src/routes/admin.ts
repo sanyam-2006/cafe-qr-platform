@@ -34,6 +34,13 @@ const createRestaurantSchema = z.object({
     .min(2)
     .max(50)
     .regex(/^[a-z0-9-]+$/),
+  restaurantCode: z
+    .string()
+    .trim()
+    .min(3)
+    .max(24)
+    .regex(/^[A-Za-z0-9-]+$/)
+    .optional(),
   tagline: z.string().trim().max(120).optional(),
   primaryColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default('#7c2d12'),
   accentColor: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/).default('#f59e0b'),
@@ -41,7 +48,21 @@ const createRestaurantSchema = z.object({
   ownerName: z.string().trim().min(2).max(80),
   ownerEmail: z.string().trim().email(),
   ownerPassword: z.string().min(6),
+  ownerUpiId: z.string().trim().max(80).optional(),
+  ownerBankName: z.string().trim().max(100).optional(),
 });
+
+async function generateUniqueRestaurantCode(): Promise<string> {
+  const existing = await prisma.restaurant.findMany({
+    select: { restaurantCode: true },
+  });
+  const used = new Set(existing.map((r) => r.restaurantCode.toUpperCase()));
+  let num = 1001;
+  while (used.has(`RST-${num}`)) {
+    num += 1;
+  }
+  return `RST-${num}`;
+}
 
 adminRouter.post('/restaurants', async (req, res) => {
   const parsed = createRestaurantSchema.safeParse(req.body);
@@ -53,8 +74,25 @@ adminRouter.post('/restaurants', async (req, res) => {
     return;
   }
 
-  const count = await prisma.restaurant.count();
-  const restaurantCode = `RST-${1001 + count}`;
+  const requestedCode = parsed.data.restaurantCode
+    ? parsed.data.restaurantCode.toUpperCase()
+    : await generateUniqueRestaurantCode();
+
+  const duplicate = await prisma.restaurant.findFirst({
+    where: {
+      OR: [{ slug: parsed.data.slug }, { restaurantCode: requestedCode }],
+    },
+  });
+  if (duplicate) {
+    res.status(409).json({
+      error:
+        duplicate.slug === parsed.data.slug
+          ? `Website slug "${parsed.data.slug}" is already taken`
+          : `Restaurant ID "${requestedCode}" is already taken`,
+    });
+    return;
+  }
+
   const logoText = parsed.data.name
     .split(/\s+/)
     .slice(0, 2)
@@ -64,13 +102,15 @@ adminRouter.post('/restaurants', async (req, res) => {
   const created = await prisma.$transaction(async (tx) => {
     const restaurant = await tx.restaurant.create({
       data: {
-        restaurantCode,
+        restaurantCode: requestedCode,
         slug: parsed.data.slug,
         name: parsed.data.name,
         tagline: parsed.data.tagline ?? 'Scan, Order & Enjoy Fresh at Your Table',
         primaryColor: parsed.data.primaryColor,
         accentColor: parsed.data.accentColor,
         logoText: logoText || 'CF',
+        ownerUpiId: parsed.data.ownerUpiId || null,
+        ownerBankName: parsed.data.ownerBankName || null,
       },
     });
 
@@ -92,12 +132,35 @@ adminRouter.post('/restaurants', async (req, res) => {
       })),
     });
 
-    await tx.menuCategory.create({
+    const category = await tx.menuCategory.create({
       data: {
         restaurantId: restaurant.id,
         name: 'Signature Specials',
         sortOrder: 1,
       },
+    });
+
+    await tx.menuItem.createMany({
+      data: [
+        {
+          restaurantId: restaurant.id,
+          categoryId: category.id,
+          name: 'House Special Coffee',
+          description: 'Freshly brewed signature house blend',
+          price: 150,
+          isVeg: true,
+          inStock: true,
+        },
+        {
+          restaurantId: restaurant.id,
+          categoryId: category.id,
+          name: 'Classic Café Sandwich',
+          description: 'Toasted sourdough with fresh herbs & cheese',
+          price: 220,
+          isVeg: true,
+          inStock: true,
+        },
+      ],
     });
 
     return restaurant;
@@ -106,5 +169,9 @@ adminRouter.post('/restaurants', async (req, res) => {
   res.status(201).json({
     restaurant: toRestaurantBranding(created),
     websitePath: `/r/${created.slug}/t/1`,
+    ownerLogin: {
+      restaurantCode: created.restaurantCode,
+      email: parsed.data.ownerEmail.toLowerCase(),
+    },
   });
 });
