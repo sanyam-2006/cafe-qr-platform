@@ -50,7 +50,7 @@ publicRouter.get('/restaurants', async (_req, res) => {
   const restaurants = await prisma.restaurant.findMany({
     orderBy: { createdAt: 'asc' },
   });
-  res.json({ restaurants: restaurants.map(toRestaurantBranding) });
+  res.json({ restaurants: restaurants.map((restaurant) => toRestaurantBranding(restaurant)) });
 });
 
 publicRouter.get('/restaurants/:slug/streaks', async (req, res) => {
