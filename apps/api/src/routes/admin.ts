@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import type { AnalyticsPeriod } from '@cafe-qr/shared';
+import { buildAnalyticsSummary, resolveDateRange } from '../lib/analytics';
 import { hashPassword, requireSuperAdmin } from '../lib/auth';
 import { toRestaurantBranding } from '../lib/mappers';
 import { prisma } from '../lib/prisma';
@@ -174,4 +176,75 @@ adminRouter.post('/restaurants', async (req, res) => {
       email: parsed.data.ownerEmail.toLowerCase(),
     },
   });
+});
+
+adminRouter.get('/restaurants/:restaurantId/analytics', async (req, res) => {
+  const restaurantId = String(req.params.restaurantId);
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: restaurantId },
+  });
+  if (!restaurant) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+
+  const rawPeriod = req.query.period;
+  const period: AnalyticsPeriod =
+    rawPeriod === 'monthly' || rawPeriod === 'yearly' ? rawPeriod : 'daily';
+
+  const { start, end } = resolveDateRange({
+    period,
+    date: typeof req.query.date === 'string' ? req.query.date : undefined,
+    from: typeof req.query.from === 'string' ? req.query.from : undefined,
+    to: typeof req.query.to === 'string' ? req.query.to : undefined,
+  });
+
+  const orders = await prisma.order.findMany({
+    where: {
+      restaurantId: restaurant.id,
+      createdAt: end ? { gte: start, lte: end } : { gte: start },
+    },
+    include: { items: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  res.json({
+    restaurant: toRestaurantBranding(restaurant, true),
+    summary: buildAnalyticsSummary(orders, period),
+  });
+});
+
+adminRouter.delete('/restaurants/:restaurantId', async (req, res) => {
+  const restaurantId = String(req.params.restaurantId);
+  const existing = await prisma.restaurant.findUnique({
+    where: { id: restaurantId },
+  });
+  if (!existing) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const orderIds = (
+      await tx.order.findMany({
+        where: { restaurantId },
+        select: { id: true },
+      })
+    ).map((o) => o.id);
+
+    if (orderIds.length > 0) {
+      await tx.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+      await tx.order.deleteMany({ where: { id: { in: orderIds } } });
+    }
+
+    await tx.diningTable.deleteMany({ where: { restaurantId } });
+    await tx.menuItem.deleteMany({ where: { restaurantId } });
+    await tx.menuCategory.deleteMany({ where: { restaurantId } });
+    await tx.customerStreak.deleteMany({ where: { restaurantId } });
+    await tx.pushDevice.deleteMany({ where: { restaurantId } });
+    await tx.ownerUser.deleteMany({ where: { restaurantId } });
+    await tx.restaurant.delete({ where: { id: restaurantId } });
+  });
+
+  res.json({ deleted: true, restaurantCode: existing.restaurantCode });
 });

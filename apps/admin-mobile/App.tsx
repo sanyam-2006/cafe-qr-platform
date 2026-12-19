@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Linking,
+  Modal,
   NativeModules,
   SafeAreaView,
   ScrollView,
@@ -13,7 +14,12 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import type { RestaurantBranding } from '@cafe-qr/shared';
+import type {
+  AnalyticsPeriod,
+  AnalyticsSummaryDTO,
+  RestaurantBranding,
+} from '@cafe-qr/shared';
+import { MobileAnalyticsCharts } from './src/components/MobileAnalyticsCharts';
 
 type AdminRestaurant = RestaurantBranding & {
   counts: { tables: number; orders: number; menuItems: number };
@@ -61,6 +67,9 @@ export default function App() {
   const [restaurants, setRestaurants] = useState<AdminRestaurant[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const [createdResult, setCreatedResult] = useState<CreatedResult | null>(null);
+  const [dashRest, setDashRest] = useState<AdminRestaurant | null>(null);
+  const [dashPeriod, setDashPeriod] = useState<AnalyticsPeriod>('daily');
+  const [dashSummary, setDashSummary] = useState<AnalyticsSummaryDTO | null>(null);
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -107,6 +116,51 @@ export default function App() {
       void loadRestaurants();
     }
   }, [unlocked, loadRestaurants]);
+
+  useEffect(() => {
+    if (!dashRest) return;
+    void fetch(
+      `${apiUrl}/api/admin/restaurants/${encodeURIComponent(dashRest.id)}/analytics?period=${dashPeriod}`,
+      { headers: { 'x-super-admin-key': adminKey.trim() } },
+    )
+      .then((res) => res.json())
+      .then((data: { summary?: AnalyticsSummaryDTO }) => {
+        if (data.summary) setDashSummary(data.summary);
+      })
+      .catch(() => {
+        // Keep previous state on transient network failure
+      });
+  }, [dashRest, dashPeriod, apiUrl, adminKey]);
+
+  function handleDeleteRestaurant(r: AdminRestaurant) {
+    Alert.alert(
+      'Delete Restaurant',
+      `Remove "${r.name}" (${r.restaurantCode}) and all its tables/orders?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            void fetch(
+              `${apiUrl}/api/admin/restaurants/${encodeURIComponent(r.id)}`,
+              {
+                method: 'DELETE',
+                headers: { 'x-super-admin-key': adminKey.trim() },
+              },
+            ).then((res) => {
+              if (res.ok) {
+                if (dashRest?.id === r.id) setDashRest(null);
+                void loadRestaurants();
+              } else {
+                Alert.alert('Error', 'Could not delete restaurant');
+              }
+            });
+          },
+        },
+      ],
+    );
+  }
 
   async function handleCreateRestaurant() {
     if (!name.trim() || !slug.trim() || !ownerName.trim() || !ownerEmail.trim()) {
@@ -461,6 +515,15 @@ export default function App() {
               )}
               <View style={styles.chipRow}>
                 <TouchableOpacity
+                  style={[styles.chip, { backgroundColor: '#fef3c7', borderColor: '#f59e0b' }]}
+                  onPress={() => {
+                    setDashSummary(null);
+                    setDashRest(r);
+                  }}
+                >
+                  <Text style={styles.chipText}>Dashboard</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
                   style={styles.chip}
                   onPress={() =>
                     void Linking.openURL(
@@ -490,10 +553,69 @@ export default function App() {
                 >
                   <Text style={styles.chipText}>Share</Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.chip, { backgroundColor: '#fef2f2', borderColor: '#fca5a5' }]}
+                  onPress={() => handleDeleteRestaurant(r)}
+                >
+                  <Text style={[styles.chipText, { color: '#b91c1c' }]}>Delete</Text>
+                </TouchableOpacity>
               </View>
             </View>
           ))}
       </ScrollView>
+
+      {/* Restaurant Visual Analytics Dashboard Modal */}
+      <Modal
+        visible={Boolean(dashRest)}
+        animationType="slide"
+        onRequestClose={() => setDashRest(null)}
+      >
+        <SafeAreaView style={styles.container}>
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.headerTitle}>{dashRest?.name}</Text>
+              <Text style={styles.headerSub}>
+                {dashRest?.restaurantCode} • Visual Dashboard
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => setDashRest(null)}
+              style={styles.lockBtn}
+            >
+              <Text style={styles.lockBtnText}>Close</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.tabBar}>
+            {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+              <TouchableOpacity
+                key={p}
+                onPress={() => setDashPeriod(p)}
+                style={[styles.tabBtn, dashPeriod === p && styles.tabBtnActive]}
+              >
+                <Text
+                  style={[
+                    styles.tabText,
+                    dashPeriod === p && styles.tabTextActive,
+                  ]}
+                >
+                  {p.toUpperCase()}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <ScrollView contentContainerStyle={styles.scrollBody}>
+            {dashRest && dashSummary ? (
+              <MobileAnalyticsCharts
+                summary={dashSummary}
+                currencySymbol={dashRest.currencySymbol}
+                primaryColor={dashRest.primaryColor}
+              />
+            ) : (
+              <Text style={styles.muted}>Loading restaurant charts...</Text>
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

@@ -2,8 +2,9 @@ import type {
   AnalyticsBucket,
   AnalyticsPeriod,
   AnalyticsSummaryDTO,
+  TopMenuItemMetric,
 } from '@cafe-qr/shared';
-import type { Order } from '@prisma/client';
+import type { Order, OrderItem } from '@prisma/client';
 
 function startOfDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -119,12 +120,15 @@ export function getPeriodStart(period: AnalyticsPeriod, now = new Date()): Date 
   return new Date(now.getFullYear(), 0, 1);
 }
 
+type OrderWithOptionalItems = Order & { items?: OrderItem[] };
+
 export function buildAnalyticsSummary(
-  orders: Order[],
+  orders: OrderWithOptionalItems[],
   period: AnalyticsPeriod,
 ): AnalyticsSummaryDTO {
   const activeOrders = orders.filter((o) => o.orderStatus !== 'CANCELLED');
   const bucketMap = new Map<string, AnalyticsBucket>();
+  const itemMap = new Map<string, TopMenuItemMetric>();
 
   let totalRevenue = 0;
   let cashRevenue = 0;
@@ -148,6 +152,17 @@ export function buildAnalyticsSummary(
       onlineOrders += 1;
     }
 
+    for (const line of order.items ?? []) {
+      const prevItem = itemMap.get(line.name) ?? {
+        name: line.name,
+        quantity: 0,
+        revenue: 0,
+      };
+      prevItem.quantity += line.quantity;
+      prevItem.revenue += line.quantity * line.unitPrice;
+      itemMap.set(line.name, prevItem);
+    }
+
     const label = formatBucketKey(order.createdAt, period);
     const existing = bucketMap.get(label) ?? {
       label,
@@ -165,10 +180,16 @@ export function buildAnalyticsSummary(
     bucketMap.set(label, existing);
   }
 
+  const topItems = Array.from(itemMap.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 6);
+
   return {
     period,
     totalOrders: activeOrders.length,
     totalRevenue,
+    averageOrderValue:
+      activeOrders.length > 0 ? totalRevenue / activeOrders.length : 0,
     cashRevenue,
     onlineRevenue,
     cashOrders,
@@ -176,5 +197,6 @@ export function buildAnalyticsSummary(
     totalAdults,
     totalChildren,
     buckets: Array.from(bucketMap.values()),
+    topItems,
   };
 }

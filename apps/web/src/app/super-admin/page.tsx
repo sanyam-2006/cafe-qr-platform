@@ -2,8 +2,23 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { RestaurantBranding } from '@cafe-qr/shared';
-import { ArrowLeft, CheckCircle2, Copy, Plus, Printer, Store } from 'lucide-react';
+import type {
+  AnalyticsPeriod,
+  AnalyticsSummaryDTO,
+  RestaurantBranding,
+} from '@cafe-qr/shared';
+import {
+  ArrowLeft,
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  Plus,
+  Printer,
+  Store,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { RestaurantCharts } from '@/components/RestaurantCharts';
 import { getApiBaseUrl } from '@/lib/api';
 
 type AdminRestaurant = RestaurantBranding & {
@@ -23,6 +38,12 @@ export default function SuperAdminPage() {
   const [error, setError] = useState<string | null>(null);
   const [createdInfo, setCreatedInfo] = useState<CreatedCredentials | null>(null);
   const [copiedId, setCopiedId] = useState(false);
+
+  const [selectedDashRestaurant, setSelectedDashRestaurant] =
+    useState<AdminRestaurant | null>(null);
+  const [dashPeriod, setDashPeriod] = useState<AnalyticsPeriod>('daily');
+  const [dashDate, setDashDate] = useState('');
+  const [dashSummary, setDashSummary] = useState<AnalyticsSummaryDTO | null>(null);
 
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
@@ -51,9 +72,32 @@ export default function SuperAdminPage() {
     }
   }, [adminKey]);
 
+  const loadRestaurantDashboard = useCallback(
+    async (restId: string, period: AnalyticsPeriod, date: string) => {
+      const qs = new URLSearchParams({ period });
+      if (date) qs.set('date', date);
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(
+          restId,
+        )}/analytics?${qs.toString()}`,
+        { headers: { 'x-super-admin-key': adminKey } },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { summary: AnalyticsSummaryDTO };
+        setDashSummary(data.summary);
+      }
+    },
+    [adminKey],
+  );
+
   useEffect(() => {
     void loadRestaurants();
   }, [loadRestaurants]);
+
+  useEffect(() => {
+    if (!selectedDashRestaurant) return;
+    void loadRestaurantDashboard(selectedDashRestaurant.id, dashPeriod, dashDate);
+  }, [selectedDashRestaurant, dashPeriod, dashDate, loadRestaurantDashboard]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -109,8 +153,36 @@ export default function SuperAdminPage() {
     await loadRestaurants();
   }
 
+  async function handleDeleteRestaurant(r: AdminRestaurant) {
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        `Delete "${r.name}" (${r.restaurantCode}) and all its tables/orders?`,
+      )
+    ) {
+      return;
+    }
+
+    const res = await fetch(
+      `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(r.id)}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-super-admin-key': adminKey },
+      },
+    );
+    if (!res.ok) {
+      setError('Failed to delete restaurant');
+      return;
+    }
+    if (selectedDashRestaurant?.id === r.id) {
+      setSelectedDashRestaurant(null);
+      setDashSummary(null);
+    }
+    await loadRestaurants();
+  }
+
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-6 py-10">
+    <main className="mx-auto min-h-screen max-w-6xl px-6 py-10">
       <div className="mb-6 flex items-center justify-between">
         <Link
           href="/"
@@ -131,11 +203,11 @@ export default function SuperAdminPage() {
       </div>
 
       <h1 className="text-2xl font-extrabold text-stone-900">
-        Admin Portal — Create Café &amp; Restaurant IDs
+        Admin Portal — Cafés, Restaurant IDs &amp; Analytics
       </h1>
       <p className="mt-1 text-sm text-stone-500">
-        Create new cafés/restaurants, assign unique Restaurant IDs for Desktop &amp;
-        Mobile owner login, configure payout UPI/bank, and generate their fresh website.
+        Create or delete cafés, issue unique Restaurant IDs, and inspect any
+        restaurant&apos;s Line, Pie, and Bar Chart dashboard.
       </p>
 
       {error && (
@@ -310,7 +382,7 @@ export default function SuperAdminPage() {
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
                 />
                 <input
-                  placeholder="Bank Name (e.g. HDFC •••• 1234)"
+                  placeholder="Bank Name (e.g. HDFC)"
                   value={ownerBankName}
                   onChange={(e) => setOwnerBankName(e.target.value)}
                   className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
@@ -347,10 +419,16 @@ export default function SuperAdminPage() {
                   </p>
                   <p className="text-xs text-stone-500">
                     /r/{r.slug}/t/1 • {r.counts.tables} tables • {r.counts.orders} orders
-                    {r.ownerUpiId ? ` • UPI: ${r.ownerUpiId}` : ''}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDashRestaurant(r)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-stone-950"
+                  >
+                    <BarChart3 className="h-3 w-3" /> Dashboard
+                  </button>
                   <a
                     href={`${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(
                       r.slug,
@@ -367,16 +445,74 @@ export default function SuperAdminPage() {
                   </a>
                   <Link
                     href={`/r/${r.slug}/t/1`}
-                    className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-bold text-white"
+                    className="rounded-lg bg-stone-900 px-2.5 py-1.5 text-xs font-bold text-white"
                   >
                     Visit
                   </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteRestaurant(r)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                    title="Delete restaurant"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
             ))}
           </div>
         </div>
       </div>
+
+      {/* Selected Restaurant Visual Analytics Dashboard */}
+      {selectedDashRestaurant && dashSummary && (
+        <section className="mt-8 rounded-3xl border border-stone-200 bg-stone-50 p-6 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-extrabold text-stone-900">
+                {selectedDashRestaurant.name} (
+                {selectedDashRestaurant.restaurantCode}) — Dashboard
+              </h2>
+              <p className="text-xs text-stone-500">
+                Line Chart, Pie Charts, Bar Charts &amp; Top Ordered Dishes
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setDashPeriod(p)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold capitalize ${
+                    dashPeriod === p
+                      ? 'bg-stone-900 text-white'
+                      : 'border border-stone-200 bg-white text-stone-700'
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+              <input
+                type="date"
+                value={dashDate}
+                onChange={(e) => setDashDate(e.target.value)}
+                className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
+              />
+              <button
+                onClick={() => setSelectedDashRestaurant(null)}
+                className="rounded-lg bg-white p-1.5 text-stone-600 shadow-sm"
+                aria-label="Close dashboard"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <RestaurantCharts
+            restaurant={selectedDashRestaurant}
+            summary={dashSummary}
+          />
+        </section>
+      )}
     </main>
   );
 }

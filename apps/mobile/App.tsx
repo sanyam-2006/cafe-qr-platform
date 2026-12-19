@@ -27,6 +27,7 @@ import {
   type RestaurantBranding,
 } from '@cafe-qr/shared';
 import { io } from 'socket.io-client';
+import { MobileAnalyticsCharts } from './src/components/MobileAnalyticsCharts';
 import { QrCodeMatrix } from './src/components/QrCodeMatrix';
 import { loginMobileOwner, mobileApi, type DateFilterParams } from './src/lib/api';
 
@@ -1217,38 +1218,11 @@ export default function App() {
             </View>
 
             {analytics && (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>
-                  Revenue:{' '}
-                  {formatCurrency(
-                    analytics.totalRevenue,
-                    restaurant.currencySymbol,
-                  )}
-                </Text>
-                <Text style={styles.itemLine}>
-                  Orders: {analytics.totalOrders}
-                </Text>
-                <Text style={styles.itemLine}>
-                  Cash:{' '}
-                  {formatCurrency(
-                    analytics.cashRevenue,
-                    restaurant.currencySymbol,
-                  )}{' '}
-                  ({analytics.cashOrders})
-                </Text>
-                <Text style={styles.itemLine}>
-                  Online:{' '}
-                  {formatCurrency(
-                    analytics.onlineRevenue,
-                    restaurant.currencySymbol,
-                  )}{' '}
-                  ({analytics.onlineOrders})
-                </Text>
-                <Text style={styles.itemLine}>
-                  Guests: {analytics.totalAdults} Adults,{' '}
-                  {analytics.totalChildren} Children
-                </Text>
-              </View>
+              <MobileAnalyticsCharts
+                summary={analytics}
+                currencySymbol={restaurant.currencySymbol}
+                primaryColor={restaurant.primaryColor}
+              />
             )}
           </View>
         )}

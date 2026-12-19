@@ -665,6 +665,7 @@ ownerRouter.get('/analytics', async (req: AuthedRequest, res) => {
       restaurantId: req.owner!.restaurantId,
       createdAt: end ? { gte: start, lte: end } : { gte: start },
     },
+    include: { items: true },
     orderBy: { createdAt: 'asc' },
   });
 

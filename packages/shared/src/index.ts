@@ -121,10 +121,17 @@ export interface AnalyticsBucket {
   onlineRevenue: number;
 }
 
+export interface TopMenuItemMetric {
+  name: string;
+  quantity: number;
+  revenue: number;
+}
+
 export interface AnalyticsSummaryDTO {
   period: AnalyticsPeriod;
   totalOrders: number;
   totalRevenue: number;
+  averageOrderValue: number;
   cashRevenue: number;
   onlineRevenue: number;
   cashOrders: number;
@@ -132,6 +139,7 @@ export interface AnalyticsSummaryDTO {
   totalAdults: number;
   totalChildren: number;
   buckets: AnalyticsBucket[];
+  topItems: TopMenuItemMetric[];
 }
 
 export type TableScanState =

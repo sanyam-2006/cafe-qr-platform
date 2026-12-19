@@ -12,7 +12,11 @@ export function getApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
     return `${window.location.protocol}//${window.location.hostname}:4000`;
   }
-  return 'http://localhost:4000';
+  return process.env.INTERNAL_API_URL || 'http://127.0.0.1:4000';
+}
+
+export function getSessionCookieName(slug: string, tableNumber: number): string {
+  return `cafe_qr_session_${slug}_${tableNumber}`.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
 export function getSessionStorageKey(slug: string, tableNumber: number): string {

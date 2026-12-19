@@ -30,6 +30,7 @@ import {
   fetchOrderReceipt,
   getApiBaseUrl,
   getLastReceiptStorageKey,
+  getSessionCookieName,
   getSessionStorageKey,
   placeCustomerOrder,
   scanTableQr,
@@ -84,11 +85,18 @@ function buildUpiIntentUrl(params: {
 interface TableOrderingViewProps {
   slug: string;
   tableNumber: number;
+  initialScanState?: TableScanState | null;
 }
 
-export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps) {
-  const [scanState, setScanState] = useState<TableScanState | null>(null);
-  const [loading, setLoading] = useState(true);
+export function TableOrderingView({
+  slug,
+  tableNumber,
+  initialScanState = null,
+}: TableOrderingViewProps) {
+  const [scanState, setScanState] = useState<TableScanState | null>(
+    initialScanState,
+  );
+  const [loading, setLoading] = useState(!initialScanState);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'menu' | 'streaks'>('menu');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -126,14 +134,15 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
 
   const loadState = useCallback(async () => {
     try {
-      setLoading(true);
       setError(null);
       const storageKey = getSessionStorageKey(slug, tableNumber);
+      const cookieName = getSessionCookieName(slug, tableNumber);
       const savedSession =
         typeof window !== 'undefined' ? window.localStorage.getItem(storageKey) : null;
       const result = await scanTableQr(slug, tableNumber, savedSession);
       if (result.state === 'AVAILABLE' && savedSession && typeof window !== 'undefined') {
         window.localStorage.removeItem(storageKey);
+        document.cookie = `${cookieName}=; path=/; max-age=0`;
       }
       setScanState(result);
     } catch (err) {
@@ -144,8 +153,18 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
   }, [slug, tableNumber]);
 
   useEffect(() => {
-    void loadState();
-  }, [loadState]);
+    // Only fetch on mount if SSR didn't already supply data (or if localStorage has a session token SSR didn't see)
+    if (!initialScanState) {
+      void loadState();
+      return;
+    }
+    if (typeof window !== 'undefined' && initialScanState.state === 'RESERVED') {
+      const saved = window.localStorage.getItem(
+        getSessionStorageKey(slug, tableNumber),
+      );
+      if (saved) void loadState();
+    }
+  }, [initialScanState, loadState, slug, tableNumber]);
 
   // Real-time Socket.IO connection for live ETA & table release updates
   const restaurantId = scanState?.restaurant.id;
@@ -171,6 +190,7 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
       if (updatedTable.status === 'AVAILABLE') {
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(getSessionStorageKey(slug, tableNumber));
+          document.cookie = `${getSessionCookieName(slug, tableNumber)}=; path=/; max-age=0`;
         }
         setCart({});
         setCheckoutOpen(false);
@@ -250,6 +270,7 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
         getSessionStorageKey(slug, tableNumber),
         result.sessionToken,
       );
+      document.cookie = `${getSessionCookieName(slug, tableNumber)}=${encodeURIComponent(result.sessionToken)}; path=/; max-age=86400; SameSite=Lax`;
       window.localStorage.setItem(
         getLastReceiptStorageKey(slug, tableNumber),
         JSON.stringify({

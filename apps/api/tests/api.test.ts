@@ -349,6 +349,54 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(bankJson.restaurant.ownerIfscCode, 'HDFC0001234');
     assert.equal(bankJson.restaurant.ownerAccountNumber, '50100234564821');
 
+    // 6f. Admin can create, inspect dashboard analytics, and delete a test restaurant
+    const adminCreateRes = await fetch(`${baseUrl}/api/admin/restaurants`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-super-admin-key': process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key',
+      },
+      body: JSON.stringify({
+        name: 'Temp Delete Cafe',
+        slug: 'temp-delete-cafe',
+        tableCount: 2,
+        ownerName: 'Temp Owner',
+        ownerEmail: 'temp@delete.cafe',
+        ownerPassword: 'password123',
+      }),
+    });
+    assert.equal(adminCreateRes.status, 201);
+    const createdTemp = (await adminCreateRes.json()) as {
+      restaurant: { id: string };
+    };
+
+    const adminDashRes = await fetch(
+      `${baseUrl}/api/admin/restaurants/${createdTemp.restaurant.id}/analytics?period=daily`,
+      {
+        headers: {
+          'x-super-admin-key':
+            process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key',
+        },
+      },
+    );
+    assert.equal(adminDashRes.status, 200);
+    const adminDashJson = (await adminDashRes.json()) as {
+      summary: { topItems: unknown[]; averageOrderValue: number };
+    };
+    assert.ok(Array.isArray(adminDashJson.summary.topItems));
+
+    const adminDelRes = await fetch(
+      `${baseUrl}/api/admin/restaurants/${createdTemp.restaurant.id}`,
+      {
+        method: 'DELETE',
+        headers: {
+          'x-super-admin-key':
+            process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key',
+        },
+      },
+    );
+    assert.equal(adminDelRes.status, 200);
+
     // 7. New customer scanning Table 6 sees AVAILABLE again
     const freshScan = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
