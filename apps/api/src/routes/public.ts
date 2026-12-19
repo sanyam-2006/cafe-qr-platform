@@ -236,12 +236,27 @@ publicRouter.post(
       razorpayAccountId: restaurant.razorpayAccountId,
     });
 
+    let upiQrDataUrl: string | null = null;
+    if (restaurant.ownerUpiId) {
+      const cleanName = restaurant.name.replace(/[#&=?+]/g, ' ').trim();
+      const upiQrPayload =
+        `upi://pay?pa=${encodeURIComponent(restaurant.ownerUpiId)}` +
+        `&pn=${encodeURIComponent(cleanName)}` +
+        `&tn=${encodeURIComponent(`Order at ${cleanName} Table ${tableNumber}`)}` +
+        `&cu=INR`;
+      upiQrDataUrl = await QRCode.toDataURL(upiQrPayload, {
+        width: 220,
+        margin: 1,
+      });
+    }
+
     res.json({
       ...rzpOrder,
       totalAmount,
       restaurantName: restaurant.name,
       ownerUpiId: restaurant.ownerUpiId,
       ownerBankName: restaurant.ownerBankName,
+      upiQrDataUrl,
     });
   },
 );

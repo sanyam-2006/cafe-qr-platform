@@ -66,20 +66,21 @@ function buildUpiIntentUrl(params: {
   upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI';
   generic?: boolean;
 }): string {
-  const qs = new URLSearchParams({
-    pa: params.ownerUpiId,
-    pn: params.restaurantName,
-    am: params.amount.toFixed(2),
-    cu: 'INR',
-    tn: `Order at ${params.restaurantName} Table #${params.tableNumber}`,
-  });
+  const cleanName = params.restaurantName.replace(/[#&=?+]/g, ' ').trim();
+  const cleanNote = `Order at ${cleanName} Table ${params.tableNumber}`;
+  const query =
+    `pa=${encodeURIComponent(params.ownerUpiId)}` +
+    `&pn=${encodeURIComponent(cleanName)}` +
+    `&am=${params.amount.toFixed(2)}` +
+    `&cu=INR` +
+    `&tn=${encodeURIComponent(cleanNote)}`;
 
   if (!params.generic) {
-    if (params.upiApp === 'GPay') return `tez://upi/pay?${qs.toString()}`;
-    if (params.upiApp === 'PhonePe') return `phonepe://pay?${qs.toString()}`;
-    if (params.upiApp === 'Paytm') return `paytmmp://pay?${qs.toString()}`;
+    if (params.upiApp === 'GPay') return `tez://upi/pay?${query}`;
+    if (params.upiApp === 'PhonePe') return `phonepe://pay?${query}`;
+    if (params.upiApp === 'Paytm') return `paytmmp://pay?${query}`;
   }
-  return `upi://pay?${qs.toString()}`;
+  return `upi://pay?${query}`;
 }
 
 interface TableOrderingViewProps {
@@ -113,6 +114,7 @@ export function TableOrderingView({
   const [upiApp, setUpiApp] = useState<'GPay' | 'PhonePe' | 'Paytm' | 'UPI'>('GPay');
   const [upiTransactionRef, setUpiTransactionRef] = useState('');
   const [upiSheetError, setUpiSheetError] = useState<string | null>(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
   const [razorpaySheet, setRazorpaySheet] = useState<{
     rzp: RazorpayInitResponse;
     items: Array<{ menuItemId: string; quantity: number }>;
@@ -897,11 +899,32 @@ export function TableOrderingView({
                     <span>Pay To</span>
                     <strong>{razorpaySheet.rzp.restaurantName}</strong>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span>Owner UPI ID</span>
-                    <strong>
-                      {razorpaySheet.rzp.ownerUpiId || 'Not configured yet'}
-                    </strong>
+                    <div className="flex items-center gap-2">
+                      <strong>
+                        {razorpaySheet.rzp.ownerUpiId || 'Not configured yet'}
+                      </strong>
+                      {razorpaySheet.rzp.ownerUpiId && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                razorpaySheet.rzp.ownerUpiId || '',
+                              );
+                              setCopiedUpi(true);
+                              setTimeout(() => setCopiedUpi(false), 2000);
+                            } catch {
+                              // Clipboard blocked on non-HTTPS LAN URLs; user can copy from field below
+                            }
+                          }}
+                          className="rounded-lg border border-stone-300 bg-white px-2 py-0.5 text-[11px] font-bold text-stone-700"
+                        >
+                          {copiedUpi ? 'Copied!' : 'Copy'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   {razorpaySheet.rzp.ownerBankName && (
                     <div className="flex justify-between">
@@ -913,6 +936,31 @@ export function TableOrderingView({
 
                 {razorpaySheet.rzp.ownerUpiId ? (
                   <div className="mt-4 space-y-3">
+                    {razorpaySheet.rzp.upiQrDataUrl && (
+                      <div className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-stone-50 p-3">
+                        <img
+                          src={razorpaySheet.rzp.upiQrDataUrl}
+                          alt="Scan to pay via UPI"
+                          className="h-24 w-24 shrink-0 rounded-xl border border-stone-200 bg-white p-1"
+                        />
+                        <div className="text-[11px] leading-relaxed text-stone-600">
+                          <p className="font-bold text-stone-900">
+                            Scan QR or Pay UPI ID directly
+                          </p>
+                          <p className="mt-0.5">
+                            If GPay shows &ldquo;bank limit exceeded&rdquo; on a direct link to a personal UPI ID (<code>@okaxis</code>, <code>@oksbi</code>), open your UPI app manually and pay{' '}
+                            <strong>
+                              {formatCurrency(
+                                razorpaySheet.rzp.totalAmount,
+                                restaurant.currencySymbol,
+                              )}
+                            </strong>{' '}
+                            to <strong>{razorpaySheet.rzp.ownerUpiId}</strong>.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2">
                       <a
                         href={buildUpiIntentUrl({
