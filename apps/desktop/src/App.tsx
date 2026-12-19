@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  formatCurrency,
   SOCKET_EVENTS,
   type AnalyticsPeriod,
   type AnalyticsSummaryDTO,
@@ -14,11 +15,16 @@ import {
 import {
   BarChart3,
   Bell,
+  Clock,
+  CreditCard,
   Flame,
   LogOut,
   QrCode,
   Receipt,
+  Users,
   Utensils,
+  Wallet,
+  X,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { AnalyticsPanel } from './components/AnalyticsPanel';
@@ -35,6 +41,15 @@ import {
 } from './lib/api';
 
 type Tab = 'orders' | 'tables' | 'menu' | 'analytics' | 'streaks';
+
+interface OwnerNotificationItem {
+  id: string;
+  order: OrderDTO;
+  title: string;
+  body: string;
+  createdAt: string;
+  read: boolean;
+}
 
 export function App() {
   const [session, setSession] = useState<{
@@ -54,6 +69,9 @@ export function App() {
   const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
   const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
   const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<OwnerNotificationItem[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
 
   const refreshAll = useCallback(
     async (
@@ -99,6 +117,18 @@ export function App() {
       triggerDesktopAlert(title, body);
       setLiveToast(`${title}: ${body}`);
       setTimeout(() => setLiveToast(null), 6500);
+      setPopupOrder(newOrder);
+      setNotifications((prev) => [
+        {
+          id: `${newOrder.id}-${Date.now()}`,
+          order: newOrder,
+          title,
+          body,
+          createdAt: new Date().toLocaleTimeString(),
+          read: false,
+        },
+        ...prev,
+      ]);
       void ownerApi
         .getAnalytics(session.token, period, analyticsDateFilter)
         .then(setAnalytics);
@@ -177,25 +207,269 @@ export function App() {
           </div>
         </div>
 
-        <button
-          onClick={() => setSession(null)}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button
+            onClick={() => setNotifOpen((prev) => !prev)}
+            style={{
+              position: 'relative',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 12px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.25)',
+              background: notifOpen ? 'rgba(255,255,255,0.2)' : 'transparent',
+              color: '#fff',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <Bell size={15} />
+            Notifications
+            {notifications.some((n) => !n.read) && (
+              <span
+                style={{
+                  background: '#f59e0b',
+                  color: '#1c1917',
+                  borderRadius: 999,
+                  padding: '1px 7px',
+                  fontSize: 11,
+                  fontWeight: 900,
+                }}
+              >
+                {notifications.filter((n) => !n.read).length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setSession(null)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 12px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.25)',
+              background: 'transparent',
+              color: '#fff',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <LogOut size={14} /> Switch Restaurant
+          </button>
+        </div>
+      </header>
+
+      {notifOpen && (
+        <div
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '7px 12px',
-            borderRadius: 10,
-            border: '1px solid rgba(255,255,255,0.25)',
-            background: 'transparent',
-            color: '#fff',
-            fontSize: 12,
-            fontWeight: 700,
-            cursor: 'pointer',
+            position: 'fixed',
+            top: 68,
+            right: 20,
+            width: 360,
+            maxHeight: 440,
+            overflowY: 'auto',
+            background: '#fff',
+            borderRadius: 16,
+            border: '1px solid #e7e5e4',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.25)',
+            zIndex: 60,
+            padding: 16,
           }}
         >
-          <LogOut size={14} /> Switch Restaurant
-        </button>
-      </header>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 10,
+            }}
+          >
+            <strong style={{ fontSize: 14 }}>Notification Center</strong>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                onClick={() =>
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                }
+                style={miniBtnStyle}
+              >
+                Mark Read
+              </button>
+              <button onClick={() => setNotifications([])} style={miniBtnStyle}>
+                Clear
+              </button>
+              <button onClick={() => setNotifOpen(false)} style={miniBtnStyle}>
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+          {notifications.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 12, color: '#78716c' }}>
+              No order notifications yet.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: 8 }}>
+              {notifications.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    setNotifications((prev) =>
+                      prev.map((n) => (n.id === item.id ? { ...n, read: true } : n)),
+                    );
+                    setTab('orders');
+                    setNotifOpen(false);
+                  }}
+                  style={{
+                    padding: 10,
+                    borderRadius: 10,
+                    background: item.read ? '#fafaf9' : '#fffbeb',
+                    border: '1px solid #e7e5e4',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <strong style={{ fontSize: 12 }}>{item.title}</strong>
+                    <span style={{ fontSize: 11, color: '#78716c' }}>
+                      {item.createdAt}
+                    </span>
+                  </div>
+                  <p style={{ margin: '4px 0 0', fontSize: 12, color: '#44403c' }}>
+                    {item.body}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {popupOrder && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 70,
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 460,
+              background: '#fff',
+              borderRadius: 20,
+              padding: 24,
+              boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+              borderTop: `6px solid ${restaurant.primaryColor}`,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span
+                style={{
+                  background: '#ea580c',
+                  color: '#fff',
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 800,
+                }}
+              >
+                NEW ORDER • TABLE #{popupOrder.tableNumber}
+              </span>
+              <button onClick={() => setPopupOrder(null)} style={miniBtnStyle}>
+                <X size={15} />
+              </button>
+            </div>
+
+            <h2 style={{ margin: '12px 0 4px', fontSize: 20, fontWeight: 900 }}>
+              {popupOrder.customerName} • {popupOrder.customerMobile}
+            </h2>
+            <p style={{ margin: 0, fontSize: 13, color: '#57534e', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Users size={14} /> Adults: <strong>{popupOrder.adultsCount}</strong>, Children:{' '}
+              <strong>{popupOrder.childrenCount}</strong>
+            </p>
+
+            <div style={{ marginTop: 12 }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '5px 12px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 800,
+                  background: popupOrder.paymentSource === 'CASH' ? '#fef3c7' : '#dcfce7',
+                  color: popupOrder.paymentSource === 'CASH' ? '#92400e' : '#166534',
+                }}
+              >
+                {popupOrder.paymentSource === 'CASH' ? <Wallet size={14} /> : <CreditCard size={14} />}
+                {popupOrder.paymentSource === 'CASH' ? 'CASH • COLLECT AT TABLE' : 'ONLINE • PAID'}
+              </span>
+            </div>
+
+            <div style={{ margin: '14px 0', padding: 12, borderRadius: 12, background: '#fafaf9' }}>
+              {popupOrder.items.map((item) => (
+                <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 4 }}>
+                  <span>{item.quantity} × {item.name}</span>
+                  <strong>{formatCurrency(item.quantity * item.unitPrice, restaurant.currencySymbol)}</strong>
+                </div>
+              ))}
+              <div style={{ borderTop: '1px solid #e7e5e4', marginTop: 8, paddingTop: 8, display: 'flex', justifyContent: 'space-between', fontWeight: 900 }}>
+                <span>Total</span>
+                <span>{formatCurrency(popupOrder.totalAmount, restaurant.currencySymbol)}</span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Clock size={13} /> Accept & Send ETA:
+              </span>
+              {[10, 15, 20].map((mins) => (
+                <button
+                  key={mins}
+                  onClick={async () => {
+                    const res = await ownerApi.sendEta(token, popupOrder.id, mins);
+                    setOrders((prev) =>
+                      prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
+                    );
+                    setPopupOrder(null);
+                  }}
+                  style={{
+                    padding: '7px 12px',
+                    borderRadius: 10,
+                    border: 'none',
+                    background: restaurant.primaryColor,
+                    color: '#fff',
+                    fontWeight: 800,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {mins} min
+                </button>
+              ))}
+              <button
+                onClick={() => {
+                  setTab('orders');
+                  setPopupOrder(null);
+                }}
+                style={miniBtnStyle}
+              >
+                Open Orders
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {liveToast && (
         <div
@@ -367,3 +641,13 @@ function TabBtn({
     </button>
   );
 }
+
+const miniBtnStyle: React.CSSProperties = {
+  padding: '5px 10px',
+  borderRadius: 8,
+  border: '1px solid #d6d3d1',
+  background: '#fafaf9',
+  fontSize: 11,
+  fontWeight: 700,
+  cursor: 'pointer',
+};

@@ -7,6 +7,8 @@ import {
 } from '@cafe-qr/shared';
 import { CheckCircle2, Clock, CreditCard, Users, Wallet } from 'lucide-react';
 
+type OrderStatusFilter = 'current' | 'completed' | 'all';
+
 interface OrdersPanelProps {
   restaurant: RestaurantBranding;
   orders: OrderDTO[];
@@ -27,7 +29,21 @@ export function OrdersPanel({
   onMarkPaidAndFree,
 }: OrdersPanelProps) {
   const [customMins, setCustomMins] = useState<Record<string, string>>({});
+  const [statusFilter, setStatusFilter] = useState<OrderStatusFilter>('current');
   const todayStr = new Date().toISOString().slice(0, 10);
+
+  const currentOrders = orders.filter(
+    (o) => o.orderStatus !== 'COMPLETED' && o.orderStatus !== 'CANCELLED',
+  );
+  const completedOrders = orders.filter(
+    (o) => o.orderStatus === 'COMPLETED' || o.orderStatus === 'CANCELLED',
+  );
+  const visibleOrders =
+    statusFilter === 'current'
+      ? currentOrders
+      : statusFilter === 'completed'
+        ? completedOrders
+        : orders;
 
   return (
     <div style={{ display: 'grid', gap: 14 }}>
@@ -42,9 +58,37 @@ export function OrdersPanel({
           gap: 10,
         }}
       >
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          {(
+            [
+              ['current', `Current Orders (${currentOrders.length})`],
+              ['completed', `Completed (${completedOrders.length})`],
+              ['all', `All (${orders.length})`],
+            ] as Array<[OrderStatusFilter, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setStatusFilter(key)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 9,
+                border: 'none',
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: 'pointer',
+                background:
+                  statusFilter === key ? restaurant.primaryColor : '#f5f5f4',
+                color: statusFilter === key ? '#fff' : '#44403c',
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: '#57534e' }}>
-            Filter Orders by Date:
+            Date:
           </span>
           <input
             type="date"
@@ -72,21 +116,19 @@ export function OrdersPanel({
             </button>
           )}
         </div>
-        <span style={{ fontSize: 12, color: '#78716c', fontWeight: 600 }}>
-          Showing {orders.length} order{orders.length === 1 ? '' : 's'}
-        </span>
       </div>
 
-      {orders.length === 0 && (
+      {visibleOrders.length === 0 && (
         <div style={cardStyle}>
           <p style={{ margin: 0, color: '#78716c', fontSize: 14 }}>
-            No orders yet. When a customer scans a table QR, orders appear here
-            instantly with sound + OS notification.
+            {statusFilter === 'current'
+              ? 'No current active orders right now. New table QR orders will pop up on screen automatically.'
+              : 'No orders match this filter.'}
           </p>
         </div>
       )}
 
-      {orders.map((order) => {
+      {visibleOrders.map((order) => {
         const isCash = order.paymentSource === 'CASH';
         const isPendingPay = order.paymentStatus === 'PENDING';
         return (

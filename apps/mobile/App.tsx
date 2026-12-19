@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Modal,
   NativeModules,
   SafeAreaView,
   ScrollView,
@@ -38,6 +39,16 @@ import {
 } from './src/lib/notifications';
 
 type MobileTab = 'orders' | 'menu' | 'analytics' | 'streaks';
+type OrderViewFilter = 'current' | 'completed' | 'all';
+
+interface MobileNotificationItem {
+  id: string;
+  order: OrderDTO;
+  title: string;
+  body: string;
+  time: string;
+  read: boolean;
+}
 
 function getDefaultApiUrl(): string {
   const scriptURL: string | undefined =
@@ -68,6 +79,7 @@ export default function App() {
   } | null>(null);
 
   const [tab, setTab] = useState<MobileTab>('orders');
+  const [orderView, setOrderView] = useState<OrderViewFilter>('current');
   const [orders, setOrders] = useState<OrderDTO[]>([]);
   const [tables, setTables] = useState<DiningTableDTO[]>([]);
   const [items, setItems] = useState<MenuItemDTO[]>([]);
@@ -78,6 +90,9 @@ export default function App() {
   const [analyticsDateInput, setAnalyticsDateInput] = useState('');
   const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
   const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
+  const [notifications, setNotifications] = useState<MobileNotificationItem[]>([]);
+  const [notifCenterOpen, setNotifCenterOpen] = useState(false);
+  const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
 
   const loadAll = useCallback(
     async (
@@ -126,6 +141,18 @@ export default function App() {
       const title = `New Order — Table #${newOrder.tableNumber}`;
       const body = `${newOrder.customerName} (${newOrder.adultsCount}A, ${newOrder.childrenCount}C) • ${newOrder.paymentSource}`;
       void showLocalOrderNotification(title, body);
+      setPopupOrder(newOrder);
+      setNotifications((prev) => [
+        {
+          id: `${newOrder.id}-${Date.now()}`,
+          order: newOrder,
+          title,
+          body,
+          time: new Date().toLocaleTimeString(),
+          read: false,
+        },
+        ...prev,
+      ]);
       void mobileApi
         .getAnalytics(baseUrl, session.token, period, analyticsDateFilter)
         .then(setAnalytics);
@@ -232,6 +259,19 @@ export default function App() {
   }
 
   const { restaurant, token } = session;
+  const currentOrders = orders.filter(
+    (o) => o.orderStatus !== 'COMPLETED' && o.orderStatus !== 'CANCELLED',
+  );
+  const completedOrders = orders.filter(
+    (o) => o.orderStatus === 'COMPLETED' || o.orderStatus === 'CANCELLED',
+  );
+  const visibleOrders =
+    orderView === 'current'
+      ? currentOrders
+      : orderView === 'completed'
+        ? completedOrders
+        : orders;
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -243,10 +283,190 @@ export default function App() {
             Mobile App • ID: {restaurant.restaurantCode}
           </Text>
         </View>
-        <TouchableOpacity onPress={() => setSession(null)} style={styles.logoutBtn}>
-          <Text style={styles.logoutText}>Switch</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => setNotifCenterOpen(true)}
+            style={styles.logoutBtn}
+          >
+            <Text style={styles.logoutText}>
+              Alerts{unreadCount > 0 ? ` (${unreadCount})` : ''}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setSession(null)} style={styles.logoutBtn}>
+            <Text style={styles.logoutText}>Switch</Text>
+          </TouchableOpacity>
+        </View>
       </View>
+
+      {/* Notification Center Modal */}
+      <Modal
+        visible={notifCenterOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setNotifCenterOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.title}>Notification Center</Text>
+              <TouchableOpacity onPress={() => setNotifCenterOpen(false)}>
+                <Text style={styles.etaChipText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={[styles.etaRow, { marginBottom: 10 }]}>
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() =>
+                  setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                }
+              >
+                <Text style={styles.etaChipText}>Mark All Read</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.etaChip}
+                onPress={() => setNotifications([])}
+              >
+                <Text style={styles.etaChipText}>Clear All</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 340 }}>
+              {notifications.length === 0 ? (
+                <Text style={styles.mutedText}>No order notifications yet.</Text>
+              ) : (
+                notifications.map((item) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    onPress={() => {
+                      setNotifications((prev) =>
+                        prev.map((n) =>
+                          n.id === item.id ? { ...n, read: true } : n,
+                        ),
+                      );
+                      setTab('orders');
+                      setOrderView('current');
+                      setNotifCenterOpen(false);
+                    }}
+                    style={[
+                      styles.card,
+                      {
+                        marginBottom: 8,
+                        backgroundColor: item.read ? '#fafaf9' : '#fffbeb',
+                      },
+                    ]}
+                  >
+                    <View style={styles.rowBetween}>
+                      <Text style={{ fontWeight: '800', fontSize: 13 }}>
+                        {item.title}
+                      </Text>
+                      <Text style={styles.mutedText}>{item.time}</Text>
+                    </View>
+                    <Text style={styles.mutedText}>{item.body}</Text>
+                  </TouchableOpacity>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* On-Screen Incoming Order Popup Modal */}
+      <Modal
+        visible={Boolean(popupOrder)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPopupOrder(null)}
+      >
+        {popupOrder && (
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.badgeDark}>
+                  NEW ORDER • TABLE #{popupOrder.tableNumber}
+                </Text>
+                <TouchableOpacity onPress={() => setPopupOrder(null)}>
+                  <Text style={styles.etaChipText}>Dismiss</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={[styles.title, { marginTop: 10 }]}>
+                {popupOrder.customerName} • {popupOrder.customerMobile}
+              </Text>
+              <Text style={styles.mutedText}>
+                Adults: {popupOrder.adultsCount} • Children:{' '}
+                {popupOrder.childrenCount}
+              </Text>
+              <Text
+                style={[
+                  popupOrder.paymentSource === 'CASH'
+                    ? styles.badgeCash
+                    : styles.badgeOnline,
+                  { alignSelf: 'flex-start', marginTop: 8 },
+                ]}
+              >
+                {popupOrder.paymentSource === 'CASH'
+                  ? 'CASH • COLLECT AT TABLE'
+                  : 'ONLINE • PAID'}
+              </Text>
+
+              <View style={styles.divider} />
+              {popupOrder.items.map((item) => (
+                <Text key={item.id} style={styles.itemLine}>
+                  {item.quantity} × {item.name} —{' '}
+                  {formatCurrency(
+                    item.unitPrice * item.quantity,
+                    restaurant.currencySymbol,
+                  )}
+                </Text>
+              ))}
+              <Text style={styles.totalLine}>
+                Total:{' '}
+                {formatCurrency(
+                  popupOrder.totalAmount,
+                  restaurant.currencySymbol,
+                )}
+              </Text>
+
+              <Text style={[styles.label, { marginTop: 12 }]}>
+                Accept & Send Prep Time (ETA):
+              </Text>
+              <View style={styles.etaRow}>
+                {[10, 15, 20, 30].map((mins) => (
+                  <TouchableOpacity
+                    key={mins}
+                    style={styles.etaChip}
+                    onPress={() =>
+                      void mobileApi
+                        .sendEta(baseUrl, token, popupOrder.id, mins)
+                        .then((res) => {
+                          setOrders((prev) =>
+                            prev.map((o) =>
+                              o.id === popupOrder.id ? res.order : o,
+                            ),
+                          );
+                          setPopupOrder(null);
+                        })
+                    }
+                  >
+                    <Text style={styles.etaChipText}>{mins} min</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <TouchableOpacity
+                style={styles.greenBtn}
+                onPress={() => {
+                  setTab('orders');
+                  setOrderView('current');
+                  setPopupOrder(null);
+                }}
+              >
+                <Text style={styles.greenBtnText}>View in Current Orders</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+      </Modal>
 
       <View style={styles.tabBar}>
         {(
@@ -274,6 +494,35 @@ export default function App() {
       <ScrollView contentContainerStyle={styles.scrollBody}>
         {tab === 'orders' && (
           <View style={styles.card}>
+            <Text style={styles.label}>Order Status View</Text>
+            <View style={[styles.etaRow, { marginBottom: 8 }]}>
+              {(
+                [
+                  ['current', `Current (${currentOrders.length})`],
+                  ['completed', `Completed (${completedOrders.length})`],
+                  ['all', `All (${orders.length})`],
+                ] as Array<[OrderViewFilter, string]>
+              ).map(([key, label]) => (
+                <TouchableOpacity
+                  key={key}
+                  style={[
+                    styles.tabBtn,
+                    orderView === key && styles.tabBtnActive,
+                  ]}
+                  onPress={() => setOrderView(key)}
+                >
+                  <Text
+                    style={[
+                      styles.tabText,
+                      orderView === key && styles.tabTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <Text style={styles.label}>Filter Orders by Date</Text>
             <View style={styles.etaRow}>
               <TouchableOpacity
@@ -323,8 +572,18 @@ export default function App() {
           </View>
         )}
 
+        {tab === 'orders' && visibleOrders.length === 0 && (
+          <View style={styles.card}>
+            <Text style={styles.mutedText}>
+              {orderView === 'current'
+                ? 'No current active orders right now. New table QR orders will pop up on screen automatically.'
+                : 'No orders match this filter.'}
+            </Text>
+          </View>
+        )}
+
         {tab === 'orders' &&
-          orders.map((order) => (
+          visibleOrders.map((order) => (
             <View key={order.id} style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text style={styles.badgeDark}>Table #{order.tableNumber}</Text>
@@ -740,4 +999,15 @@ const styles = StyleSheet.create({
   greenBtnText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   stockText: { fontSize: 12, fontWeight: '700' },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: '#1c1917' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 20,
+    padding: 18,
+  },
 });

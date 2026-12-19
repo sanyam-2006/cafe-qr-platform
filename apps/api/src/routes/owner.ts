@@ -144,6 +144,8 @@ ownerRouter.get('/orders', async (req: AuthedRequest, res) => {
   };
   if (filter === 'active') {
     whereClause.orderStatus = { in: ['NEW', 'PREPARING', 'READY'] };
+  } else if (filter === 'completed') {
+    whereClause.orderStatus = { in: ['COMPLETED', 'CANCELLED'] };
   }
   if (dateFilter) {
     whereClause.createdAt = dateFilter;
