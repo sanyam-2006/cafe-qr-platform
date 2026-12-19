@@ -14,14 +14,14 @@ function normalizeExternalUrl(raw: string, fallbackScheme: 'http' | 'https'): st
 }
 
 export function getApiBaseUrl(): string {
+  if (typeof window === 'undefined' && process.env.INTERNAL_API_URL) {
+    return normalizeExternalUrl(process.env.INTERNAL_API_URL, 'http');
+  }
   if (process.env.NEXT_PUBLIC_API_URL) {
     return normalizeExternalUrl(process.env.NEXT_PUBLIC_API_URL, 'https');
   }
   if (typeof window !== 'undefined') {
     return `${window.location.protocol}//${window.location.hostname}:4000`;
-  }
-  if (process.env.INTERNAL_API_URL) {
-    return normalizeExternalUrl(process.env.INTERNAL_API_URL, 'http');
   }
   return 'http://127.0.0.1:4000';
 }

@@ -34,10 +34,7 @@ services:
       - key: NODE_VERSION
         value: 22.14.0
       - key: NEXT_PUBLIC_API_URL
-        fromService:
-          type: web
-          name: cafe-qr-api
-          property: host
+        value: https://cafe-qr-api-ysob.onrender.com
       - key: INTERNAL_API_URL
         fromService:
           type: web
