@@ -54,6 +54,9 @@ interface MobileNotificationItem {
 }
 
 function getDefaultApiUrl(): string {
+  if (process.env.EXPO_PUBLIC_API_URL) {
+    return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
+  }
   const scriptURL: string | undefined =
     NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
     NativeModules?.SourceCode?.scriptURL;
@@ -69,7 +72,7 @@ function getDefaultApiUrl(): string {
 }
 
 export default function App() {
-  const [baseUrl, setBaseUrl] = useState(getDefaultApiUrl);
+  const [baseUrl] = useState(getDefaultApiUrl);
   const [webBaseUrl, setWebBaseUrl] = useState(() =>
     getDefaultApiUrl().replace(':4000', ':3000'),
   );
@@ -201,10 +204,11 @@ export default function App() {
       });
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Check Restaurant ID & credentials';
-      const fullMsg = `${msg}\n(Tried ${cleanedUrl}/api/owner/login)`;
-      setLoginError(fullMsg);
-      Alert.alert('Sign In Failed', fullMsg);
+        err instanceof Error
+          ? err.message
+          : 'Check User ID, Gmail ID & password';
+      setLoginError(msg);
+      Alert.alert('Sign In Failed', msg);
     }
   }
 
@@ -215,29 +219,24 @@ export default function App() {
         <View style={styles.loginCard}>
           <Text style={styles.title}>CafeQR Owner Mobile</Text>
           <Text style={styles.subtitle}>
-            Sign in with your Restaurant ID for instant mobile order alerts
+            Sign in with your User ID, Gmail ID, and Password
           </Text>
 
-          <Text style={styles.label}>API Server URL (Use LAN IP on real phone)</Text>
-          <TextInput
-            value={baseUrl}
-            onChangeText={setBaseUrl}
-            style={styles.input}
-            autoCapitalize="none"
-          />
-
-          <Text style={styles.label}>Restaurant ID</Text>
+          <Text style={styles.label}>User ID (Restaurant ID)</Text>
           <TextInput
             value={restaurantCode}
             onChangeText={(v) => setRestaurantCode(v.toUpperCase())}
+            placeholder="e.g. RST-1001"
             style={styles.input}
             autoCapitalize="characters"
           />
 
-          <Text style={styles.label}>Email</Text>
+          <Text style={styles.label}>Gmail / Email ID</Text>
           <TextInput
             value={email}
             onChangeText={setEmail}
+            placeholder="e.g. owner@gmail.com"
+            keyboardType="email-address"
             style={styles.input}
             autoCapitalize="none"
           />

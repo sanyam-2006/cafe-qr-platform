@@ -85,7 +85,7 @@ export function OwnerLogin({ onSuccess }: OwnerLoginProps) {
 
         <div style={{ marginTop: 20, display: 'grid', gap: 12 }}>
           <label style={{ fontSize: 12, fontWeight: 700 }}>
-            Restaurant ID
+            User ID (Restaurant ID)
             <input
               required
               value={restaurantCode}
@@ -96,7 +96,7 @@ export function OwnerLogin({ onSuccess }: OwnerLoginProps) {
           </label>
 
           <label style={{ fontSize: 12, fontWeight: 700 }}>
-            Owner Email
+            Gmail / Email ID
             <input
               required
               type="email"
