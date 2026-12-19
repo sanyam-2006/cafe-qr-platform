@@ -7,7 +7,8 @@ import {
   type OrderDTO,
   type RestaurantBranding,
 } from '@cafe-qr/shared';
-import { CheckCircle2, Clock, CreditCard, Users, Wallet } from 'lucide-react';
+import { CheckCircle2, Clock, CreditCard, ReceiptText, Users, Wallet } from 'lucide-react';
+import { OrderReceiptModal } from './OrderReceiptModal';
 import { StreakLeaderboard } from './StreakLeaderboard';
 
 interface LiveOrderTrackerProps {
@@ -34,6 +35,7 @@ export function LiveOrderTracker({
   streaks,
 }: LiveOrderTrackerProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -144,7 +146,7 @@ export function LiveOrderTracker({
                 ? order.paymentStatus === 'PAID'
                   ? 'CASH • PAID'
                   : 'CASH • PAY AT TABLE/COUNTER'
-                : 'ONLINE • PAID'}
+                : `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
             </span>
           </div>
         </div>
@@ -173,12 +175,30 @@ export function LiveOrderTracker({
           <span>{formatCurrency(order.totalAmount, restaurant.currencySymbol)}</span>
         </div>
 
+        {order.paymentStatus === 'PAID' && (
+          <button
+            onClick={() => setReceiptOpen(true)}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-600 bg-emerald-50 py-3 text-sm font-extrabold text-emerald-800 transition hover:bg-emerald-100"
+          >
+            <ReceiptText className="h-4 w-4" />
+            View / Print Paid Order Receipt
+          </button>
+        )}
+
         <p className="mt-3 text-xs text-stone-500">
           If you close this browser and re-scan Table #{order.tableNumber}&apos;s QR
           code on this phone, you will automatically return right here until payment is
           completed.
         </p>
       </div>
+
+      {receiptOpen && (
+        <OrderReceiptModal
+          restaurant={restaurant}
+          order={order}
+          onClose={() => setReceiptOpen(false)}
+        />
+      )}
 
       <StreakLeaderboard streaks={streaks} accentColor={restaurant.accentColor} />
     </div>

@@ -102,6 +102,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<MobileNotificationItem[]>([]);
   const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<OrderDTO | null>(null);
 
   const loadAll = useCallback(
     async (
@@ -473,6 +474,64 @@ export default function App() {
         )}
       </Modal>
 
+      {/* Paid Order Receipt Modal */}
+      <Modal
+        visible={Boolean(receiptOrder)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReceiptOrder(null)}
+      >
+        {receiptOrder && (
+          <View style={styles.modalBackdrop}>
+            <View style={styles.modalCard}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.badgeOnline}>ORDER RECEIPT • PAID</Text>
+                <TouchableOpacity onPress={() => setReceiptOrder(null)}>
+                  <Text style={styles.etaChipText}>Close</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={[styles.title, { marginTop: 10 }]}>
+                {restaurant.name}
+              </Text>
+              <Text style={styles.mutedText}>
+                Receipt #{receiptOrder.id.slice(-8).toUpperCase()} • Table #
+                {receiptOrder.tableNumber}
+              </Text>
+              <Text style={styles.mutedText}>
+                {receiptOrder.customerName} ({receiptOrder.customerMobile}) •{' '}
+                {receiptOrder.adultsCount}A, {receiptOrder.childrenCount}C
+              </Text>
+              <Text style={styles.mutedText}>
+                Method:{' '}
+                {receiptOrder.paymentMethodDetail || receiptOrder.paymentSource}
+              </Text>
+              {receiptOrder.razorpayPaymentId && (
+                <Text style={styles.mutedText}>
+                  Txn ID: {receiptOrder.razorpayPaymentId}
+                </Text>
+              )}
+              <View style={styles.divider} />
+              {receiptOrder.items.map((item) => (
+                <Text key={item.id} style={styles.itemLine}>
+                  {item.quantity} × {item.name} —{' '}
+                  {formatCurrency(
+                    item.unitPrice * item.quantity,
+                    restaurant.currencySymbol,
+                  )}
+                </Text>
+              ))}
+              <Text style={styles.totalLine}>
+                Total Paid:{' '}
+                {formatCurrency(
+                  receiptOrder.totalAmount,
+                  restaurant.currencySymbol,
+                )}
+              </Text>
+            </View>
+          </View>
+        )}
+      </Modal>
+
       <View style={styles.tabBar}>
         {(
           [
@@ -604,7 +663,7 @@ export default function App() {
                     ? order.paymentStatus === 'PAID'
                       ? 'CASH PAID'
                       : 'CASH (COLLECT)'
-                    : 'ONLINE PAID'}
+                    : `${order.paymentMethodDetail || 'UPI (Razorpay)'} PAID`}
                 </Text>
               </View>
 
@@ -681,6 +740,15 @@ export default function App() {
                     </Text>
                   </TouchableOpacity>
                 </>
+              )}
+
+              {order.paymentStatus === 'PAID' && (
+                <TouchableOpacity
+                  style={[styles.etaChip, { marginTop: 8, alignSelf: 'flex-start' }]}
+                  onPress={() => setReceiptOrder(order)}
+                >
+                  <Text style={styles.etaChipText}>View Paid Receipt</Text>
+                </TouchableOpacity>
               )}
             </View>
           ))}

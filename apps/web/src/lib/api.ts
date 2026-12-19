@@ -19,6 +19,13 @@ export function getSessionStorageKey(slug: string, tableNumber: number): string 
   return `cafe_qr_session:${slug}:${tableNumber}`;
 }
 
+export function getLastReceiptStorageKey(
+  slug: string,
+  tableNumber: number,
+): string {
+  return `cafe_qr_last_receipt:${slug}:${tableNumber}`;
+}
+
 export async function fetchPublicRestaurants(): Promise<RestaurantBranding[]> {
   const res = await fetch(`${getApiBaseUrl()}/api/public/restaurants`, {
     cache: 'no-store',
@@ -48,6 +55,38 @@ export async function scanTableQr(
   return (await res.json()) as TableScanState;
 }
 
+export interface RazorpayInitResponse {
+  mode: 'LIVE' | 'DEMO';
+  keyId: string | null;
+  razorpayOrderId: string;
+  amountPaise: number;
+  currency: string;
+  totalAmount: number;
+  restaurantName: string;
+  ownerUpiId?: string | null;
+  ownerBankName?: string | null;
+}
+
+export async function createRazorpayUpiOrder(
+  slug: string,
+  tableNumber: number,
+  items: Array<{ menuItemId: string; quantity: number }>,
+): Promise<RazorpayInitResponse> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/razorpay-order`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    },
+  );
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || 'Could not initiate Razorpay UPI order');
+  }
+  return (await res.json()) as RazorpayInitResponse;
+}
+
 export async function placeCustomerOrder(
   slug: string,
   tableNumber: number,
@@ -57,6 +96,10 @@ export async function placeCustomerOrder(
     adultsCount: number;
     childrenCount: number;
     paymentSource: PaymentSource;
+    upiApp?: string;
+    razorpayOrderId?: string;
+    razorpayPaymentId?: string;
+    razorpaySignature?: string;
     items: Array<{ menuItemId: string; quantity: number }>;
   },
 ): Promise<{ sessionToken: string; order: OrderDTO }> {
@@ -73,4 +116,23 @@ export async function placeCustomerOrder(
     throw new Error(body.error || 'Could not place order');
   }
   return (await res.json()) as { sessionToken: string; order: OrderDTO };
+}
+
+export async function fetchOrderReceipt(
+  slug: string,
+  orderId: string,
+  sessionToken: string,
+): Promise<{ restaurant: RestaurantBranding; order: OrderDTO }> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderId)}/receipt`,
+    {
+      headers: { 'x-table-session': sessionToken },
+      cache: 'no-store',
+    },
+  );
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error || 'Receipt not available yet');
+  }
+  return (await res.json()) as { restaurant: RestaurantBranding; order: OrderDTO };
 }

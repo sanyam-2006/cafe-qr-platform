@@ -10,6 +10,22 @@ async function seed() {
   });
 
   if (existing) {
+    if (!existing.ownerUpiId) {
+      await prisma.restaurant.update({
+        where: { restaurantCode: 'RST-1001' },
+        data: {
+          ownerUpiId: 'brewhaven@okaxis',
+          ownerBankName: 'HDFC Bank •••• 4821',
+        },
+      });
+      await prisma.restaurant.updateMany({
+        where: { restaurantCode: 'RST-1002', ownerUpiId: null },
+        data: {
+          ownerUpiId: 'spicegarden@okicici',
+          ownerBankName: 'ICICI Bank •••• 7710',
+        },
+      });
+    }
     console.log('Seed already present (RST-1001 found). Skipping.');
     return;
   }
@@ -29,6 +45,8 @@ async function seed() {
       currencySymbol: '₹',
       logoText: 'BH',
       address: 'MG Road, Bengaluru',
+      ownerUpiId: 'brewhaven@okaxis',
+      ownerBankName: 'HDFC Bank •••• 4821',
     },
   });
 
@@ -238,6 +256,8 @@ async function seed() {
       currencySymbol: '₹',
       logoText: 'SG',
       address: 'Bandra West, Mumbai',
+      ownerUpiId: 'spicegarden@okicici',
+      ownerBankName: 'ICICI Bank •••• 7710',
     },
   });
 

@@ -29,6 +29,8 @@ export function toRestaurantBranding(r: Restaurant): RestaurantBranding {
     currencySymbol: r.currencySymbol,
     logoText: r.logoText,
     address: r.address,
+    ownerUpiId: r.ownerUpiId,
+    ownerBankName: r.ownerBankName,
   };
 }
 
@@ -55,6 +57,10 @@ export function toOrderDTO(o: Order & { items: OrderItem[] }): OrderDTO {
     childrenCount: o.childrenCount,
     paymentSource: o.paymentSource as PaymentSource,
     paymentStatus: o.paymentStatus as PaymentStatus,
+    paymentMethodDetail: o.paymentMethodDetail,
+    razorpayOrderId: o.razorpayOrderId,
+    razorpayPaymentId: o.razorpayPaymentId,
+    paidAt: o.paidAt ? o.paidAt.toISOString() : null,
     orderStatus: o.orderStatus as OrderStatus,
     etaMinutes: o.etaMinutes,
     etaReadyAt: o.etaReadyAt ? o.etaReadyAt.toISOString() : null,

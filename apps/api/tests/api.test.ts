@@ -35,6 +35,10 @@ describe('Core utilities', () => {
           childrenCount: 1,
           paymentSource: 'CASH',
           paymentStatus: 'PAID',
+          paymentMethodDetail: 'CASH',
+          razorpayOrderId: null,
+          razorpayPaymentId: null,
+          paidAt: now,
           orderStatus: 'COMPLETED',
           etaMinutes: 10,
           etaReadyAt: null,
@@ -55,6 +59,10 @@ describe('Core utilities', () => {
           childrenCount: 2,
           paymentSource: 'ONLINE',
           paymentStatus: 'PAID',
+          paymentMethodDetail: 'UPI (GPay)',
+          razorpayOrderId: 'order_test_1',
+          razorpayPaymentId: 'pay_test_1',
+          paidAt: now,
           orderStatus: 'COMPLETED',
           etaMinutes: 15,
           etaReadyAt: null,
@@ -242,6 +250,36 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(payRes.status, 200);
     const payJson = (await payRes.json()) as { table: { status: string } };
     assert.equal(payJson.table.status, 'AVAILABLE');
+
+    // 6b. Customer can fetch paid order receipt using sessionToken
+    const receiptRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${orderId}/receipt`,
+      { headers: { 'x-table-session': sessionToken } },
+    );
+    assert.equal(receiptRes.status, 200);
+    const receiptJson = (await receiptRes.json()) as {
+      order: { paymentStatus: string };
+    };
+    assert.equal(receiptJson.order.paymentStatus, 'PAID');
+
+    // 6c. Razorpay UPI order creation returns DEMO payload when keys are unset
+    const rzpRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/razorpay-order`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: [{ menuItemId, quantity: 1 }] }),
+      },
+    );
+    assert.equal(rzpRes.status, 200);
+    const rzpJson = (await rzpRes.json()) as {
+      mode: string;
+      razorpayOrderId: string;
+      ownerUpiId: string;
+    };
+    assert.equal(rzpJson.mode, 'DEMO');
+    assert.ok(rzpJson.razorpayOrderId.startsWith('order_demo_'));
+    assert.equal(rzpJson.ownerUpiId, 'brewhaven@okaxis');
 
     // 7. New customer scanning Table 6 sees AVAILABLE again
     const freshScan = await fetch(

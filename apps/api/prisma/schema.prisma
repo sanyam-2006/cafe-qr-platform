@@ -16,9 +16,12 @@ model Restaurant {
   primaryColor   String           @default("#7c2d12")
   accentColor    String           @default("#f59e0b")
   currencySymbol String           @default("₹")
-  logoText       String           @default("CF")
-  address        String?
-  createdAt      DateTime         @default(now())
+  logoText          String           @default("CF")
+  address           String?
+  ownerUpiId        String?
+  ownerBankName     String?
+  razorpayAccountId String?
+  createdAt         DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   owners         OwnerUser[]
   tables         DiningTable[]
@@ -104,9 +107,13 @@ model Order {
   customerMobile String
   adultsCount    Int
   childrenCount  Int         @default(0)
-  paymentSource  String
-  paymentStatus  String      @default("PENDING")
-  orderStatus    String      @default("NEW")
+  paymentSource       String
+  paymentStatus       String      @default("PENDING")
+  paymentMethodDetail String?
+  razorpayOrderId     String?
+  razorpayPaymentId   String?
+  paidAt              DateTime?
+  orderStatus         String      @default("NEW")
   etaMinutes     Int?
   etaReadyAt     DateTime?
   etaNote        String?

@@ -24,6 +24,8 @@ export interface RestaurantBranding {
   currencySymbol: string;
   logoText: string;
   address?: string | null;
+  ownerUpiId?: string | null;
+  ownerBankName?: string | null;
 }
 
 export interface MenuCategoryDTO {
@@ -73,6 +75,10 @@ export interface OrderDTO {
   childrenCount: number;
   paymentSource: PaymentSource;
   paymentStatus: PaymentStatus;
+  paymentMethodDetail: string | null;
+  razorpayOrderId: string | null;
+  razorpayPaymentId: string | null;
+  paidAt: string | null;
   orderStatus: OrderStatus;
   etaMinutes: number | null;
   etaReadyAt: string | null;

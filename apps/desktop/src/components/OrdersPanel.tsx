@@ -5,7 +5,14 @@ import {
   type OrderStatus,
   type RestaurantBranding,
 } from '@cafe-qr/shared';
-import { CheckCircle2, Clock, CreditCard, Users, Wallet } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Printer,
+  Users,
+  Wallet,
+} from 'lucide-react';
 
 type OrderStatusFilter = 'current' | 'completed' | 'all';
 
@@ -236,11 +243,16 @@ export function OrdersPanel({
                     ? isPendingPay
                       ? 'CASH • COLLECT AT TABLE'
                       : 'CASH • PAID'
-                    : 'ONLINE • PAID'}
+                    : `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
                 </span>
                 <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 900 }}>
                   {formatCurrency(order.totalAmount, restaurant.currencySymbol)}
                 </p>
+                {order.razorpayPaymentId && (
+                  <p style={{ margin: '2px 0 0', fontSize: 10, color: '#57534e' }}>
+                    Txn: {order.razorpayPaymentId}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -356,11 +368,60 @@ export function OrdersPanel({
                 </div>
               </div>
             )}
+            {order.paymentStatus === 'PAID' && (
+              <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  onClick={() => printDesktopReceipt(restaurant, order)}
+                  style={{
+                    ...secondaryActionStyle,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Printer size={13} /> Print Receipt
+                </button>
+              </div>
+            )}
           </div>
         );
       })}
     </div>
   );
+}
+
+function printDesktopReceipt(
+  restaurant: RestaurantBranding,
+  order: OrderDTO,
+): void {
+  const win = window.open('', '_blank', 'width=440,height=640');
+  if (!win) return;
+  const rows = order.items
+    .map(
+      (i) =>
+        `<tr><td>${i.quantity} × ${i.name}</td><td style="text-align:right">${formatCurrency(
+          i.unitPrice * i.quantity,
+          restaurant.currencySymbol,
+        )}</td></tr>`,
+    )
+    .join('');
+  win.document.write(`<!doctype html><html><body style="font-family:monospace;padding:20px;">
+    <h2 style="margin:0;text-align:center">${restaurant.name}</h2>
+    <p style="text-align:center;font-size:12px">ID: ${restaurant.restaurantCode} • Table #${order.tableNumber}</p>
+    <hr/>
+    <p style="font-size:12px">Receipt: ${order.id.slice(-8).toUpperCase()}<br/>
+    Guest: ${order.customerName} (${order.customerMobile})<br/>
+    Party: ${order.adultsCount} Adults, ${order.childrenCount} Children<br/>
+    Method: ${order.paymentMethodDetail || order.paymentSource}<br/>
+    ${order.razorpayPaymentId ? `Txn ID: ${order.razorpayPaymentId}<br/>` : ''}
+    Paid: ${new Date(order.paidAt || order.updatedAt).toLocaleString()}</p>
+    <hr/>
+    <table style="width:100%;font-size:12px">${rows}</table>
+    <hr/>
+    <h3>Total Paid: ${formatCurrency(order.totalAmount, restaurant.currencySymbol)}</h3>
+    <script>window.print()</script>
+  </body></html>`);
+  win.document.close();
 }
 
 const cardStyle: React.CSSProperties = {

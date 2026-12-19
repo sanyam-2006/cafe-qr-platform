@@ -17,20 +17,45 @@ import {
   Lock,
   Minus,
   Plus,
+  ReceiptText,
   ShoppingBag,
+  Smartphone,
   Users,
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import {
+  createRazorpayUpiOrder,
+  fetchOrderReceipt,
   getApiBaseUrl,
+  getLastReceiptStorageKey,
   getSessionStorageKey,
   placeCustomerOrder,
   scanTableQr,
+  type RazorpayInitResponse,
 } from '@/lib/api';
 import { LiveOrderTracker } from './LiveOrderTracker';
+import { OrderReceiptModal } from './OrderReceiptModal';
 import { StreakLeaderboard } from './StreakLeaderboard';
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
+
+async function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (window.Razorpay) return true;
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 interface TableOrderingViewProps {
   slug: string;
@@ -53,8 +78,25 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
   const [adultsCount, setAdultsCount] = useState(2);
   const [childrenCount, setChildrenCount] = useState(0);
   const [paymentSource, setPaymentSource] = useState<PaymentSource>('CASH');
+  const [upiApp, setUpiApp] = useState<'GPay' | 'PhonePe' | 'Paytm' | 'UPI'>('GPay');
+  const [razorpaySheet, setRazorpaySheet] = useState<{
+    rzp: RazorpayInitResponse;
+    items: Array<{ menuItemId: string; quantity: number }>;
+  } | null>(null);
+  const [receiptData, setReceiptData] = useState<{
+    restaurant: TableScanState['restaurant'];
+    order: OrderDTO;
+  } | null>(null);
+  const [hasSavedReceipt, setHasSavedReceipt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setHasSavedReceipt(
+      Boolean(window.localStorage.getItem(getLastReceiptStorageKey(slug, tableNumber))),
+    );
+  }, [slug, tableNumber, scanState]);
 
   const loadState = useCallback(async () => {
     try {
@@ -156,6 +198,64 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
     });
   }
 
+  async function finalizeOrder(params: {
+    items: Array<{ menuItemId: string; quantity: number }>;
+    razorpayOrderId?: string;
+    razorpayPaymentId?: string;
+    razorpaySignature?: string;
+  }) {
+    const result = await placeCustomerOrder(slug, tableNumber, {
+      customerName: customerName.trim(),
+      customerMobile: customerMobile.trim(),
+      adultsCount,
+      childrenCount,
+      paymentSource,
+      upiApp: paymentSource === 'ONLINE' ? upiApp : undefined,
+      razorpayOrderId: params.razorpayOrderId,
+      razorpayPaymentId: params.razorpayPaymentId,
+      razorpaySignature: params.razorpaySignature,
+      items: params.items,
+    });
+
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(
+        getSessionStorageKey(slug, tableNumber),
+        result.sessionToken,
+      );
+      window.localStorage.setItem(
+        getLastReceiptStorageKey(slug, tableNumber),
+        JSON.stringify({
+          orderId: result.order.id,
+          sessionToken: result.sessionToken,
+        }),
+      );
+      setHasSavedReceipt(true);
+    }
+
+    setRazorpaySheet(null);
+    setCheckoutOpen(false);
+    setCart({});
+    if (result.order.paymentStatus === 'PAID' && scanState) {
+      setReceiptData({ restaurant: scanState.restaurant, order: result.order });
+    }
+    await loadState();
+  }
+
+  async function handleOpenSavedReceipt() {
+    if (typeof window === 'undefined') return;
+    const raw = window.localStorage.getItem(
+      getLastReceiptStorageKey(slug, tableNumber),
+    );
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw) as { orderId: string; sessionToken: string };
+      const data = await fetchOrderReceipt(slug, parsed.orderId, parsed.sessionToken);
+      setReceiptData(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Receipt unavailable');
+    }
+  }
+
   async function handleSubmitOrder(e: React.FormEvent) {
     e.preventDefault();
     if (!scanState || scanState.state !== 'AVAILABLE') return;
@@ -172,25 +272,61 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
 
     try {
       setSubmitting(true);
-      const result = await placeCustomerOrder(slug, tableNumber, {
-        customerName: customerName.trim(),
-        customerMobile: customerMobile.trim(),
-        adultsCount,
-        childrenCount,
-        paymentSource,
-        items,
-      });
-
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem(
-          getSessionStorageKey(slug, tableNumber),
-          result.sessionToken,
-        );
+      if (paymentSource === 'CASH') {
+        await finalizeOrder({ items });
+        return;
       }
 
-      setCheckoutOpen(false);
-      setCart({});
-      await loadState();
+      // Online payment -> initiate Razorpay UPI order
+      const rzp = await createRazorpayUpiOrder(slug, tableNumber, items);
+      if (rzp.mode === 'LIVE' && rzp.keyId) {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          throw new Error('Could not load Razorpay Checkout script');
+        }
+
+        const rzpInstance = new window.Razorpay({
+          key: rzp.keyId,
+          amount: rzp.amountPaise,
+          currency: rzp.currency,
+          name: rzp.restaurantName,
+          description: `Table #${tableNumber} • ${upiApp}`,
+          order_id: rzp.razorpayOrderId,
+          prefill: {
+            name: customerName.trim(),
+            contact: customerMobile.trim(),
+          },
+          config: {
+            display: {
+              blocks: {
+                upi: {
+                  name: 'Pay via UPI',
+                  instruments: [{ method: 'upi' }],
+                },
+              },
+              sequence: ['block.upi'],
+              preferences: { show_default_blocks: true },
+            },
+          },
+          handler: (response: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            void finalizeOrder({
+              items,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+          },
+        });
+        rzpInstance.open();
+        return;
+      }
+
+      // Razorpay UPI Demo Checkout sheet when merchant keys aren't configured yet
+      setRazorpaySheet({ rzp, items });
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to place order');
     } finally {
@@ -291,6 +427,16 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
       {/* State 3: AVAILABLE fresh menu & ordering */}
       {scanState.state === 'AVAILABLE' && (
         <>
+          {hasSavedReceipt && (
+            <button
+              onClick={() => void handleOpenSavedReceipt()}
+              className="mb-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-extrabold text-emerald-800 shadow-sm transition hover:bg-emerald-100"
+            >
+              <ReceiptText className="h-4 w-4" />
+              View Last Paid Order Receipt
+            </button>
+          )}
+
           {/* Section Switcher: Menu vs Top Regular Customer Streak */}
           <div className="mb-4 grid grid-cols-2 gap-2 rounded-2xl bg-stone-200/70 p-1">
             <button
@@ -595,14 +741,47 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
                           )}
                         </div>
                         <span className="mt-2 text-sm font-bold text-stone-900">
-                          Online (UPI / Card)
+                          Online (UPI / Razorpay)
                         </span>
                         <span className="text-[11px] text-stone-500">
-                          Instant digital payment
+                          Select UPI app &amp; pay via Razorpay
                         </span>
                       </button>
                     </div>
                   </div>
+
+                  {paymentSource === 'ONLINE' && (
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+                      <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                        <Smartphone className="h-4 w-4" />
+                        Select UPI App (Processed by Razorpay)
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        {(['GPay', 'PhonePe', 'Paytm', 'UPI'] as const).map((app) => (
+                          <button
+                            key={app}
+                            type="button"
+                            onClick={() => setUpiApp(app)}
+                            className={`rounded-xl border py-2 text-xs font-bold transition ${
+                              upiApp === app
+                                ? 'border-emerald-700 bg-emerald-700 text-white'
+                                : 'border-emerald-200 bg-white text-emerald-900'
+                            }`}
+                          >
+                            {app}
+                          </button>
+                        ))}
+                      </div>
+                      {restaurant.ownerUpiId && (
+                        <p className="mt-2 text-[11px] text-emerald-800">
+                          Settled to owner: <strong>{restaurant.ownerUpiId}</strong>
+                          {restaurant.ownerBankName
+                            ? ` (${restaurant.ownerBankName})`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {submitError && (
                     <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
@@ -617,16 +796,100 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
                     style={{ backgroundColor: restaurant.primaryColor }}
                   >
                     {submitting
-                      ? 'Sending Order...'
+                      ? 'Opening Razorpay...'
                       : paymentSource === 'CASH'
                         ? `Continue with Cash • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`
-                        : `Pay Online & Place Order • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`}
+                        : `Pay via ${upiApp} (Razorpay) • ${formatCurrency(cartSummary.total, restaurant.currencySymbol)}`}
                   </button>
                 </form>
               </div>
             </div>
           )}
+
+          {/* Razorpay UPI Checkout Confirmation Modal (Demo mode when keys aren't set) */}
+          {razorpaySheet && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+              <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+                  <div>
+                    <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-extrabold text-blue-900">
+                      RAZORPAY • UPI CHECKOUT (TEST MODE)
+                    </span>
+                    <h3 className="mt-1.5 text-lg font-extrabold text-stone-900">
+                      Pay {formatCurrency(razorpaySheet.rzp.totalAmount, restaurant.currencySymbol)} via{' '}
+                      {upiApp}
+                    </h3>
+                  </div>
+                </div>
+
+                <div className="mt-4 space-y-2 rounded-2xl bg-stone-50 p-4 text-xs text-stone-700">
+                  <div className="flex justify-between">
+                    <span>Merchant</span>
+                    <strong>{razorpaySheet.rzp.restaurantName}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Razorpay Order ID</span>
+                    <span className="font-mono">{razorpaySheet.rzp.razorpayOrderId}</span>
+                  </div>
+                  {razorpaySheet.rzp.ownerUpiId && (
+                    <div className="flex justify-between">
+                      <span>Owner UPI</span>
+                      <strong>{razorpaySheet.rzp.ownerUpiId}</strong>
+                    </div>
+                  )}
+                  {razorpaySheet.rzp.ownerBankName && (
+                    <div className="flex justify-between">
+                      <span>Owner Bank</span>
+                      <strong>{razorpaySheet.rzp.ownerBankName}</strong>
+                    </div>
+                  )}
+                </div>
+
+                <p className="mt-3 text-[11px] text-stone-500">
+                  Test mode simulation—add live <code>RAZORPAY_KEY_ID</code> &amp;{' '}
+                  <code>RAZORPAY_KEY_SECRET</code> in <code>apps/api/.env</code> for real
+                  Razorpay UPI bank settlements.
+                </p>
+
+                <div className="mt-5 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRazorpaySheet(null)}
+                    className="flex-1 rounded-2xl border border-stone-300 py-3 text-xs font-bold text-stone-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setSubmitting(true);
+                      try {
+                        await finalizeOrder({
+                          items: razorpaySheet.items,
+                          razorpayOrderId: razorpaySheet.rzp.razorpayOrderId,
+                        });
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="flex-1 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white shadow"
+                  >
+                    {submitting ? 'Verifying...' : `Complete ${upiApp} Payment`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
+      )}
+
+      {receiptData && (
+        <OrderReceiptModal
+          restaurant={receiptData.restaurant}
+          order={receiptData.order}
+          onClose={() => setReceiptData(null)}
+        />
       )}
     </main>
   );

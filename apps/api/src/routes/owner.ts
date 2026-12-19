@@ -305,6 +305,8 @@ ownerRouter.patch(
         where: { id: existing.id },
         data: {
           paymentStatus: 'PAID',
+          paidAt: existing.paidAt ?? new Date(),
+          paymentMethodDetail: existing.paymentMethodDetail ?? existing.paymentSource,
           orderStatus: parsed.data.completeAndFreeTable
             ? 'COMPLETED'
             : existing.orderStatus,
@@ -555,4 +557,29 @@ ownerRouter.get('/streaks', async (req: AuthedRequest, res) => {
   });
 
   res.json({ streaks: streaks.map((s) => toStreakDTO(s, true)) });
+});
+
+const payoutSchema = z.object({
+  ownerUpiId: z.string().trim().max(80).optional(),
+  ownerBankName: z.string().trim().max(100).optional(),
+  razorpayAccountId: z.string().trim().max(80).optional(),
+});
+
+ownerRouter.patch('/payout-settings', async (req: AuthedRequest, res) => {
+  const parsed = payoutSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid payout settings' });
+    return;
+  }
+
+  const updated = await prisma.restaurant.update({
+    where: { id: req.owner!.restaurantId },
+    data: {
+      ownerUpiId: parsed.data.ownerUpiId || null,
+      ownerBankName: parsed.data.ownerBankName || null,
+      razorpayAccountId: parsed.data.razorpayAccountId || null,
+    },
+  });
+
+  res.json({ restaurant: toRestaurantBranding(updated) });
 });

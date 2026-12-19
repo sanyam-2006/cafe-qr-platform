@@ -11,6 +11,11 @@ import {
 } from '../lib/mappers';
 import { recordCustomerVisitStreak } from '../lib/streak';
 import {
+  createRazorpayOrder,
+  isRazorpayConfigured,
+  verifyRazorpaySignature,
+} from '../lib/razorpay';
+import {
   emitOrderCreated,
   emitStreaksUpdated,
   emitTableUpdated,
@@ -18,20 +23,26 @@ import {
 
 export const publicRouter = Router();
 
+const orderItemsInputSchema = z
+  .array(
+    z.object({
+      menuItemId: z.string().min(1),
+      quantity: z.number().int().min(1).max(50),
+    }),
+  )
+  .min(1);
+
 const placeOrderSchema = z.object({
   customerName: z.string().trim().min(1).max(80),
   customerMobile: z.string().trim().min(6).max(20),
   adultsCount: z.number().int().min(1).max(50),
   childrenCount: z.number().int().min(0).max(50).default(0),
   paymentSource: z.enum(['CASH', 'ONLINE']),
-  items: z
-    .array(
-      z.object({
-        menuItemId: z.string().min(1),
-        quantity: z.number().int().min(1).max(50),
-      }),
-    )
-    .min(1),
+  upiApp: z.string().trim().max(40).optional(),
+  razorpayOrderId: z.string().trim().optional(),
+  razorpayPaymentId: z.string().trim().optional(),
+  razorpaySignature: z.string().trim().optional(),
+  items: orderItemsInputSchema,
 });
 
 publicRouter.get('/restaurants', async (_req, res) => {
@@ -164,6 +175,77 @@ publicRouter.get(
 );
 
 publicRouter.post(
+  '/restaurants/:slug/tables/:tableNumber/razorpay-order',
+  async (req, res) => {
+    const tableNumber = Number(req.params.tableNumber);
+    if (!Number.isInteger(tableNumber) || tableNumber < 1) {
+      res.status(400).json({ error: 'Invalid table number' });
+      return;
+    }
+
+    const parsed = z.object({ items: orderItemsInputSchema }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid cart items' });
+      return;
+    }
+
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { slug: req.params.slug },
+    });
+    if (!restaurant) {
+      res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+
+    const table = await prisma.diningTable.findUnique({
+      where: {
+        restaurantId_tableNumber: {
+          restaurantId: restaurant.id,
+          tableNumber,
+        },
+      },
+    });
+    if (!table) {
+      res.status(404).json({ error: `Table #${tableNumber} not found` });
+      return;
+    }
+    if (table.status === 'RESERVED') {
+      res.status(409).json({ error: `Table #${tableNumber} is currently reserved` });
+      return;
+    }
+
+    const requestedIds = parsed.data.items.map((i) => i.menuItemId);
+    const menuItems = await prisma.menuItem.findMany({
+      where: { restaurantId: restaurant.id, id: { in: requestedIds }, inStock: true },
+    });
+    const itemMap = new Map(menuItems.map((m) => [m.id, m]));
+    let totalAmount = 0;
+    for (const entry of parsed.data.items) {
+      const m = itemMap.get(entry.menuItemId);
+      if (!m) {
+        res.status(400).json({ error: 'One or more menu items are unavailable' });
+        return;
+      }
+      totalAmount += m.price * entry.quantity;
+    }
+
+    const rzpOrder = await createRazorpayOrder({
+      amountRupees: totalAmount,
+      receiptRef: `${restaurant.restaurantCode}-T${tableNumber}-${Date.now()}`,
+      razorpayAccountId: restaurant.razorpayAccountId,
+    });
+
+    res.json({
+      ...rzpOrder,
+      totalAmount,
+      restaurantName: restaurant.name,
+      ownerUpiId: restaurant.ownerUpiId,
+      ownerBankName: restaurant.ownerBankName,
+    });
+  },
+);
+
+publicRouter.post(
   '/restaurants/:slug/tables/:tableNumber/orders',
   async (req, res) => {
     const tableNumber = Number(req.params.tableNumber);
@@ -232,8 +314,34 @@ publicRouter.post(
         });
 
         const sessionToken = crypto.randomUUID();
-        const paymentStatus =
-          parsed.data.paymentSource === 'ONLINE' ? 'PAID' : 'PENDING';
+        const isOnline = parsed.data.paymentSource === 'ONLINE';
+        if (isOnline && isRazorpayConfigured()) {
+          const validSig =
+            parsed.data.razorpayOrderId &&
+            parsed.data.razorpayPaymentId &&
+            parsed.data.razorpaySignature &&
+            verifyRazorpaySignature({
+              razorpayOrderId: parsed.data.razorpayOrderId,
+              razorpayPaymentId: parsed.data.razorpayPaymentId,
+              razorpaySignature: parsed.data.razorpaySignature,
+            });
+          if (!validSig) {
+            throw new Error('RAZORPAY_VERIFICATION_FAILED');
+          }
+        }
+
+        const paymentStatus = isOnline ? 'PAID' : 'PENDING';
+        const paymentMethodDetail = isOnline
+          ? `UPI (${parsed.data.upiApp || 'Razorpay'})`
+          : 'CASH';
+        const razorpayOrderId = isOnline
+          ? parsed.data.razorpayOrderId ||
+            `order_demo_${crypto.randomBytes(5).toString('hex')}`
+          : null;
+        const razorpayPaymentId = isOnline
+          ? parsed.data.razorpayPaymentId ||
+            `pay_demo_${crypto.randomBytes(5).toString('hex')}`
+          : null;
 
         const createdOrder = await tx.order.create({
           data: {
@@ -247,6 +355,10 @@ publicRouter.post(
             childrenCount: parsed.data.childrenCount,
             paymentSource: parsed.data.paymentSource,
             paymentStatus,
+            paymentMethodDetail,
+            razorpayOrderId,
+            razorpayPaymentId,
+            paidAt: isOnline ? new Date() : null,
             orderStatus: 'NEW',
             totalAmount,
             items: {
@@ -321,9 +433,57 @@ publicRouter.post(
           });
           return;
         }
+        if (err.message === 'RAZORPAY_VERIFICATION_FAILED') {
+          res.status(400).json({
+            error: 'Razorpay payment verification failed',
+          });
+          return;
+        }
       }
       throw err;
     }
+  },
+);
+
+publicRouter.get(
+  '/restaurants/:slug/orders/:orderId/receipt',
+  async (req, res) => {
+    const sessionToken =
+      req.header('x-table-session') ||
+      (typeof req.query.session === 'string' ? req.query.session : undefined);
+
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { slug: String(req.params.slug) },
+    });
+    if (!restaurant) {
+      res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+
+    const order = await prisma.order.findFirst({
+      where: {
+        id: String(req.params.orderId),
+        restaurantId: restaurant.id,
+      },
+      include: { items: true },
+    });
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (!sessionToken || order.sessionToken !== sessionToken) {
+      res.status(403).json({ error: 'Invalid receipt session token' });
+      return;
+    }
+    if (order.paymentStatus !== 'PAID') {
+      res.status(400).json({ error: 'Receipt is available once payment is done' });
+      return;
+    }
+
+    res.json({
+      restaurant: toRestaurantBranding(restaurant),
+      order: toOrderDTO(order),
+    });
   },
 );
 
