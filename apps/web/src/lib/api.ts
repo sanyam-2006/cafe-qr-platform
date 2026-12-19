@@ -5,14 +5,25 @@ import type {
   TableScanState,
 } from '@cafe-qr/shared';
 
+function normalizeExternalUrl(raw: string, fallbackScheme: 'http' | 'https'): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  return `${fallbackScheme}://${trimmed}`;
+}
+
 export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL;
+    return normalizeExternalUrl(process.env.NEXT_PUBLIC_API_URL, 'https');
   }
   if (typeof window !== 'undefined') {
     return `${window.location.protocol}//${window.location.hostname}:4000`;
   }
-  return process.env.INTERNAL_API_URL || 'http://127.0.0.1:4000';
+  if (process.env.INTERNAL_API_URL) {
+    return normalizeExternalUrl(process.env.INTERNAL_API_URL, 'http');
+  }
+  return 'http://127.0.0.1:4000';
 }
 
 export function getSessionCookieName(slug: string, tableNumber: number): string {

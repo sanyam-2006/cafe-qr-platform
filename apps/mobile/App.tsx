@@ -77,6 +77,7 @@ function getDefaultApiUrl(): string {
 export default function App() {
   const [baseUrl] = useState(getDefaultApiUrl);
   const [webBaseUrl, setWebBaseUrl] = useState(() =>
+    process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/+$/, '') ||
     getDefaultApiUrl().replace(':4000', ':3000'),
   );
   const [restaurantCode, setRestaurantCode] = useState('RST-1001');

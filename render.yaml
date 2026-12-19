@@ -1,0 +1,45 @@
+databases:
+  - name: cafe-qr-db
+    databaseName: cafeqr
+    user: cafeqr
+    plan: free
+
+services:
+  - type: web
+    name: cafe-qr-api
+    runtime: node
+    plan: free
+    healthCheckPath: /health
+    buildCommand: npm install && npm run build:cloud:api
+    startCommand: npm run start:cloud:api
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cafe-qr-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SUPER_ADMIN_KEY
+        generateValue: true
+
+  - type: web
+    name: cafe-qr-web
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build:cloud:web
+    startCommand: npm run start:cloud:web
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          type: web
+          name: cafe-qr-api
+          property: host
+      - key: INTERNAL_API_URL
+        fromService:
+          type: web
+          name: cafe-qr-api
+          property: hostport

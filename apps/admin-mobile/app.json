@@ -5,6 +5,12 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "platforms": ["ios", "android"]
+    "platforms": ["ios", "android"],
+    "android": {
+      "package": "com.cafeqr.admin"
+    },
+    "ios": {
+      "bundleIdentifier": "com.cafeqr.admin"
+    }
   }
 }

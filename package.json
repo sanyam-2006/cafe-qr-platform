@@ -17,6 +17,10 @@
     "build:web": "npm run build --workspace=@cafe-qr/web",
     "start:web": "npm run build:web && npm run start --workspace=@cafe-qr/web",
     "build:desktop": "npm run build --workspace=@cafe-qr/desktop",
-    "test:api": "npm test --workspace=@cafe-qr/api"
+    "test:api": "npm test --workspace=@cafe-qr/api",
+    "build:cloud:api": "npm run build:shared && node apps/api/scripts/use-postgres.mjs && npm run prisma:generate --workspace=@cafe-qr/api && npm run build:api",
+    "start:cloud:api": "npx --workspace=@cafe-qr/api prisma db push --skip-generate && npm run start --workspace=@cafe-qr/api",
+    "build:cloud:web": "npm run build:shared && npm run build:web",
+    "start:cloud:web": "npm run start --workspace=@cafe-qr/web"
   }
 }

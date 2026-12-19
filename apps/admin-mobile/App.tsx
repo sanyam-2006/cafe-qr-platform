@@ -83,7 +83,9 @@ export default function App() {
   const [ownerUpiId, setOwnerUpiId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const webBaseUrl = apiUrl.replace(':4000', ':3000');
+  const webBaseUrl =
+    process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/+$/, '') ||
+    apiUrl.replace(':4000', ':3000');
 
   const loadRestaurants = useCallback(async () => {
     setLoadingList(true);
