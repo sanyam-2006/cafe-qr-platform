@@ -56,7 +56,7 @@ export default function SuperAdminPage() {
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('password123');
   const [ownerUpiId, setOwnerUpiId] = useState('');
-  const [ownerBankName, setOwnerBankName] = useState('');
+  const [ownerUpiQrUrl, setOwnerUpiQrUrl] = useState('');
 
   const loadRestaurants = useCallback(async () => {
     try {
@@ -122,7 +122,7 @@ export default function SuperAdminPage() {
         ownerEmail,
         ownerPassword,
         ownerUpiId: ownerUpiId.trim() || undefined,
-        ownerBankName: ownerBankName.trim() || undefined,
+        ownerUpiQrUrl: ownerUpiQrUrl.trim() || undefined,
       }),
     });
 
@@ -149,7 +149,7 @@ export default function SuperAdminPage() {
     setOwnerName('');
     setOwnerEmail('');
     setOwnerUpiId('');
-    setOwnerBankName('');
+    setOwnerUpiQrUrl('');
     await loadRestaurants();
   }
 
@@ -374,19 +374,50 @@ export default function SuperAdminPage() {
                 onChange={(e) => setOwnerPassword(e.target.value)}
                 className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
               />
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
                 <input
-                  placeholder="Owner UPI ID (e.g. cafe@okaxis)"
+                  placeholder="Owner UPI ID (e.g. cafe@okbizaxis)"
                   value={ownerUpiId}
                   onChange={(e) => setOwnerUpiId(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
                 />
-                <input
-                  placeholder="Bank Name (e.g. HDFC)"
-                  value={ownerBankName}
-                  onChange={(e) => setOwnerBankName(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-stone-600">
+                    Optional Owner UPI QR Image:
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            setOwnerUpiQrUrl(reader.result);
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                      className="mt-1 block text-xs text-stone-600"
+                    />
+                  </label>
+                  {ownerUpiQrUrl && (
+                    <div className="flex items-center gap-2">
+                      <img
+                        src={ownerUpiQrUrl}
+                        alt="Owner UPI QR Preview"
+                        className="h-12 w-12 rounded-lg border border-stone-300 bg-white object-contain p-0.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setOwnerUpiQrUrl('')}
+                        className="rounded-lg border border-stone-300 bg-white px-2 py-1 text-[11px] font-bold text-stone-700"
+                      >
+                        Clear QR
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

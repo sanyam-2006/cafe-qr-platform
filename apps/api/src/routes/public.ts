@@ -39,7 +39,6 @@ const placeOrderSchema = z.object({
   childrenCount: z.number().int().min(0).max(50).default(0),
   paymentSource: z.enum(['CASH', 'ONLINE']),
   upiApp: z.string().trim().max(40).optional(),
-  upiTransactionRef: z.string().trim().min(6).max(64).optional(),
   razorpayOrderId: z.string().trim().optional(),
   razorpayPaymentId: z.string().trim().optional(),
   razorpaySignature: z.string().trim().optional(),
@@ -236,8 +235,8 @@ publicRouter.post(
       razorpayAccountId: restaurant.razorpayAccountId,
     });
 
-    let upiQrDataUrl: string | null = null;
-    if (restaurant.ownerUpiId) {
+    let upiQrDataUrl: string | null = restaurant.ownerUpiQrUrl || null;
+    if (!upiQrDataUrl && restaurant.ownerUpiId) {
       const cleanName = restaurant.name.replace(/[#&=?+]/g, ' ').trim();
       const upiQrPayload =
         `upi://pay?pa=${encodeURIComponent(restaurant.ownerUpiId)}` +
@@ -255,7 +254,6 @@ publicRouter.post(
       totalAmount,
       restaurantName: restaurant.name,
       ownerUpiId: restaurant.ownerUpiId,
-      ownerBankName: restaurant.ownerBankName,
       upiQrDataUrl,
     });
   },
@@ -344,8 +342,6 @@ publicRouter.post(
           if (!validSig) {
             throw new Error('RAZORPAY_VERIFICATION_FAILED');
           }
-        } else if (isOnline && !parsed.data.upiTransactionRef) {
-          throw new Error('UPI_REF_REQUIRED');
         }
 
         const paymentStatus = isOnline ? 'PAID' : 'PENDING';
@@ -356,10 +352,7 @@ publicRouter.post(
           ? parsed.data.razorpayOrderId || null
           : null;
         const razorpayPaymentId = isOnline
-          ? parsed.data.razorpayPaymentId ||
-            (parsed.data.upiTransactionRef
-              ? `UTR:${parsed.data.upiTransactionRef}`
-              : null)
+          ? parsed.data.razorpayPaymentId || null
           : null;
 
         const createdOrder = await tx.order.create({
@@ -455,12 +448,6 @@ publicRouter.post(
         if (err.message === 'RAZORPAY_VERIFICATION_FAILED') {
           res.status(400).json({
             error: 'Razorpay payment verification failed',
-          });
-          return;
-        }
-        if (err.message === 'UPI_REF_REQUIRED') {
-          res.status(400).json({
-            error: 'Enter the UPI Transaction / UTR Reference ID after paying in your UPI app',
           });
           return;
         }

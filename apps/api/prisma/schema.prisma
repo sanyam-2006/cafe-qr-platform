@@ -19,6 +19,7 @@ model Restaurant {
   logoText          String           @default("CF")
   address            String?
   ownerUpiId         String?
+  ownerUpiQrUrl      String?
   ownerBankName      String?
   ownerAccountHolder String?
   ownerAccountNumber String?

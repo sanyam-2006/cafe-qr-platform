@@ -15,14 +15,12 @@ async function seed() {
         where: { restaurantCode: 'RST-1001' },
         data: {
           ownerUpiId: 'brewhaven@okaxis',
-          ownerBankName: 'HDFC Bank •••• 4821',
         },
       });
       await prisma.restaurant.updateMany({
         where: { restaurantCode: 'RST-1002', ownerUpiId: null },
         data: {
           ownerUpiId: 'spicegarden@okicici',
-          ownerBankName: 'ICICI Bank •••• 7710',
         },
       });
     }
@@ -46,7 +44,6 @@ async function seed() {
       logoText: 'BH',
       address: 'MG Road, Bengaluru',
       ownerUpiId: 'brewhaven@okaxis',
-      ownerBankName: 'HDFC Bank •••• 4821',
     },
   });
 
@@ -257,7 +254,6 @@ async function seed() {
       logoText: 'SG',
       address: 'Bandra West, Mumbai',
       ownerUpiId: 'spicegarden@okicici',
-      ownerBankName: 'ICICI Bank •••• 7710',
     },
   });
 

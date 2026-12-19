@@ -51,7 +51,7 @@ const createRestaurantSchema = z.object({
   ownerEmail: z.string().trim().email(),
   ownerPassword: z.string().min(6),
   ownerUpiId: z.string().trim().max(80).optional(),
-  ownerBankName: z.string().trim().max(100).optional(),
+  ownerUpiQrUrl: z.string().trim().max(500_000).optional(),
 });
 
 async function generateUniqueRestaurantCode(): Promise<string> {
@@ -112,7 +112,7 @@ adminRouter.post('/restaurants', async (req, res) => {
         accentColor: parsed.data.accentColor,
         logoText: logoText || 'CF',
         ownerUpiId: parsed.data.ownerUpiId || null,
-        ownerBankName: parsed.data.ownerBankName || null,
+        ownerUpiQrUrl: parsed.data.ownerUpiQrUrl || null,
       },
     });
 

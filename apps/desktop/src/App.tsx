@@ -79,12 +79,8 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
   const [payoutOpen, setPayoutOpen] = useState(false);
-  const [holderInput, setHolderInput] = useState('');
-  const [bankInput, setBankInput] = useState('');
-  const [accountNumInput, setAccountNumInput] = useState('');
-  const [ifscInput, setIfscInput] = useState('');
   const [upiInput, setUpiInput] = useState('');
-  const [rzpAccountInput, setRzpAccountInput] = useState('');
+  const [upiQrUrlInput, setUpiQrUrlInput] = useState('');
   const [payoutSavedMsg, setPayoutSavedMsg] = useState<string | null>(null);
 
   const refreshAll = useCallback(
@@ -259,12 +255,8 @@ export function App() {
 
           <button
             onClick={() => {
-              setHolderInput(restaurant.ownerAccountHolder || '');
-              setBankInput(restaurant.ownerBankName || '');
-              setAccountNumInput(restaurant.ownerAccountNumber || '');
-              setIfscInput(restaurant.ownerIfscCode || '');
               setUpiInput(restaurant.ownerUpiId || '');
-              setRzpAccountInput(restaurant.razorpayAccountId || '');
+              setUpiQrUrlInput(restaurant.ownerUpiQrUrl || '');
               setPayoutSavedMsg(null);
               setPayoutOpen(true);
             }}
@@ -282,7 +274,7 @@ export function App() {
               cursor: 'pointer',
             }}
           >
-            <Wallet size={14} /> Bank &amp; UPI
+            <Wallet size={14} /> UPI &amp; QR
           </button>
 
           <button
@@ -329,53 +321,62 @@ export function App() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 16 }}>Owner Bank &amp; UPI Details</strong>
+              <strong style={{ fontSize: 16 }}>Owner UPI &amp; QR Code</strong>
               <button onClick={() => setPayoutOpen(false)} style={miniBtnStyle}>
                 <X size={14} />
               </button>
             </div>
             <p style={{ fontSize: 12, color: '#78716c', margin: '6px 0 12px' }}>
-              Customer online payments (UPI / Razorpay) settle to these details.
+              Customers pay directly via your UPI ID or your uploaded UPI QR code.
             </p>
             <div style={{ display: 'grid', gap: 10 }}>
               <input
-                placeholder="Account Holder Name (e.g. Aarav Mehta)"
-                value={holderInput}
-                onChange={(e) => setHolderInput(e.target.value)}
-                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
-              />
-              <input
-                placeholder="Bank Name (e.g. HDFC Bank)"
-                value={bankInput}
-                onChange={(e) => setBankInput(e.target.value)}
-                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
-              />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <input
-                  placeholder="Account Number"
-                  value={accountNumInput}
-                  onChange={(e) => setAccountNumInput(e.target.value)}
-                  style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
-                />
-                <input
-                  placeholder="IFSC Code (e.g. HDFC0001234)"
-                  value={ifscInput}
-                  onChange={(e) => setIfscInput(e.target.value.toUpperCase())}
-                  style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
-                />
-              </div>
-              <input
-                placeholder="Real UPI ID (e.g. yourname@okaxis)"
+                placeholder="Owner UPI ID (e.g. yourcafe@okbizaxis)"
                 value={upiInput}
                 onChange={(e) => setUpiInput(e.target.value)}
                 style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
               />
-              <input
-                placeholder="Optional Razorpay Route Account ID (acc_...)"
-                value={rzpAccountInput}
-                onChange={(e) => setRzpAccountInput(e.target.value)}
-                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
-              />
+              <div style={{ padding: 10, borderRadius: 10, border: '1px solid #e7e5e4', background: '#fafaf9' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>
+                  Owner UPI QR Image (Optional)
+                </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        setUpiQrUrlInput(reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  style={{ fontSize: 12 }}
+                />
+                {upiQrUrlInput ? (
+                  <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <img
+                      src={upiQrUrlInput}
+                      alt="Owner UPI QR"
+                      style={{ width: 84, height: 84, objectFit: 'contain', borderRadius: 8, border: '1px solid #d6d3d1', background: '#fff' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setUpiQrUrlInput('')}
+                      style={miniBtnStyle}
+                    >
+                      Remove QR
+                    </button>
+                  </div>
+                ) : (
+                  <p style={{ margin: '6px 0 0', fontSize: 11, color: '#78716c' }}>
+                    If no custom QR is uploaded, a scannable QR is auto-generated from your UPI ID.
+                  </p>
+                )}
+              </div>
               {payoutSavedMsg && (
                 <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#166534' }}>
                   {payoutSavedMsg}
@@ -384,17 +385,13 @@ export function App() {
               <button
                 onClick={async () => {
                   const res = await ownerApi.updatePayoutSettings(token, {
-                    ownerAccountHolder: holderInput.trim(),
-                    ownerBankName: bankInput.trim(),
-                    ownerAccountNumber: accountNumInput.trim(),
-                    ownerIfscCode: ifscInput.trim(),
                     ownerUpiId: upiInput.trim(),
-                    razorpayAccountId: rzpAccountInput.trim(),
+                    ownerUpiQrUrl: upiQrUrlInput.trim(),
                   });
                   setSession((prev) =>
                     prev ? { ...prev, restaurant: res.restaurant } : prev,
                   );
-                  setPayoutSavedMsg('Bank & UPI details saved!');
+                  setPayoutSavedMsg('UPI & QR details saved!');
                 }}
                 style={{
                   padding: '10px 14px',
@@ -406,7 +403,7 @@ export function App() {
                   cursor: 'pointer',
                 }}
               >
-                Save Bank &amp; UPI Details
+                Save UPI &amp; QR Details
               </button>
             </div>
           </div>

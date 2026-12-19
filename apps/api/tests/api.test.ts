@@ -292,7 +292,7 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.ok(rzpJson.razorpayOrderId.startsWith('order_demo_'));
     assert.equal(rzpJson.ownerUpiId, 'brewhaven@okaxis');
 
-    // 6d. Online UPI order requires UTR when Razorpay keys are unset, marks PAID + RESERVED
+    // 6d. Online UPI order succeeds directly without UTR when Razorpay keys are unset, marks PAID + RESERVED
     const onlineOrderRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
       {
@@ -305,18 +305,17 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
           childrenCount: 0,
           paymentSource: 'ONLINE',
           upiApp: 'GPay',
-          upiTransactionRef: '435412890123',
           items: [{ menuItemId, quantity: 1 }],
         }),
       },
     );
     assert.equal(onlineOrderRes.status, 201);
     const onlineJson = (await onlineOrderRes.json()) as {
-      order: { id: string; paymentStatus: string; razorpayPaymentId: string };
+      order: { id: string; paymentStatus: string; paymentMethodDetail: string | null };
       table: { status: string };
     };
     assert.equal(onlineJson.order.paymentStatus, 'PAID');
-    assert.equal(onlineJson.order.razorpayPaymentId, 'UTR:435412890123');
+    assert.equal(onlineJson.order.paymentMethodDetail, 'UPI (GPay)');
     assert.equal(onlineJson.table.status, 'RESERVED');
 
     // Clean up extra online test order
@@ -327,7 +326,7 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
     });
 
-    // 6e. Owner can update full Bank & UPI details
+    // 6e. Owner can update UPI ID & custom UPI QR details
     const bankRes = await fetch(`${baseUrl}/api/owner/payout-settings`, {
       method: 'PATCH',
       headers: {
@@ -335,19 +334,14 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
         Authorization: `Bearer ${ownerToken}`,
       },
       body: JSON.stringify({
-        ownerAccountHolder: 'Aarav Mehta',
-        ownerBankName: 'HDFC Bank',
-        ownerAccountNumber: '50100234564821',
-        ownerIfscCode: 'hdfc0001234',
         ownerUpiId: 'brewhaven@okaxis',
       }),
     });
     assert.equal(bankRes.status, 200);
     const bankJson = (await bankRes.json()) as {
-      restaurant: { ownerIfscCode: string; ownerAccountNumber: string };
+      restaurant: { ownerUpiId: string };
     };
-    assert.equal(bankJson.restaurant.ownerIfscCode, 'HDFC0001234');
-    assert.equal(bankJson.restaurant.ownerAccountNumber, '50100234564821');
+    assert.equal(bankJson.restaurant.ownerUpiId, 'brewhaven@okaxis');
 
     // 6f. Admin can create, inspect dashboard analytics, and delete a test restaurant
     const adminCreateRes = await fetch(`${baseUrl}/api/admin/restaurants`, {

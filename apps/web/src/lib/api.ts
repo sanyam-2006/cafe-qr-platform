@@ -68,7 +68,6 @@ export interface RazorpayInitResponse {
   totalAmount: number;
   restaurantName: string;
   ownerUpiId?: string | null;
-  ownerBankName?: string | null;
   upiQrDataUrl?: string | null;
 }
 
@@ -102,7 +101,6 @@ export async function placeCustomerOrder(
     childrenCount: number;
     paymentSource: PaymentSource;
     upiApp?: string;
-    upiTransactionRef?: string;
     razorpayOrderId?: string;
     razorpayPaymentId?: string;
     razorpaySignature?: string;

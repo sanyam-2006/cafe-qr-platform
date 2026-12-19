@@ -19,17 +19,8 @@ import type {
 
 export function toRestaurantBranding(
   r: Restaurant,
-  includeFullBankDetails = false,
+  includePrivateUpiFields = false,
 ): RestaurantBranding {
-  const maskedAcct =
-    r.ownerAccountNumber && r.ownerAccountNumber.length >= 4
-      ? `•••• ${r.ownerAccountNumber.slice(-4)}`
-      : null;
-  const publicBankLabel =
-    r.ownerBankName && maskedAcct && !r.ownerBankName.includes('••••')
-      ? `${r.ownerBankName} ${maskedAcct}`
-      : r.ownerBankName;
-
   return {
     id: r.id,
     restaurantCode: r.restaurantCode,
@@ -42,12 +33,9 @@ export function toRestaurantBranding(
     logoText: r.logoText,
     address: r.address,
     ownerUpiId: r.ownerUpiId,
-    ownerBankName: includeFullBankDetails ? r.ownerBankName : publicBankLabel,
-    ...(includeFullBankDetails
+    ownerUpiQrUrl: r.ownerUpiQrUrl,
+    ...(includePrivateUpiFields
       ? {
-          ownerAccountHolder: r.ownerAccountHolder,
-          ownerAccountNumber: r.ownerAccountNumber,
-          ownerIfscCode: r.ownerIfscCode,
           razorpayAccountId: r.razorpayAccountId,
         }
       : {}),

@@ -81,7 +81,6 @@ export default function App() {
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('password123');
   const [ownerUpiId, setOwnerUpiId] = useState('');
-  const [ownerBankName, setOwnerBankName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const webBaseUrl = apiUrl.replace(':4000', ':3000');
@@ -194,7 +193,6 @@ export default function App() {
           ownerEmail: ownerEmail.trim().toLowerCase(),
           ownerPassword,
           ownerUpiId: ownerUpiId.trim() || undefined,
-          ownerBankName: ownerBankName.trim() || undefined,
         }),
       });
 
@@ -220,7 +218,6 @@ export default function App() {
       setOwnerName('');
       setOwnerEmail('');
       setOwnerUpiId('');
-      setOwnerBankName('');
       await loadRestaurants();
     } catch (err) {
       Alert.alert(
@@ -467,20 +464,12 @@ export default function App() {
                 style={styles.input}
               />
 
-              <Text style={styles.label}>Owner UPI ID (for Razorpay payouts)</Text>
+              <Text style={styles.label}>Owner UPI ID (for online UPI &amp; QR payouts)</Text>
               <TextInput
                 value={ownerUpiId}
                 onChangeText={setOwnerUpiId}
-                placeholder="e.g. mochaloft@okaxis"
+                placeholder="e.g. mochaloft@okbizaxis"
                 autoCapitalize="none"
-                style={styles.input}
-              />
-
-              <Text style={styles.label}>Owner Bank Name</Text>
-              <TextInput
-                value={ownerBankName}
-                onChangeText={setOwnerBankName}
-                placeholder="e.g. HDFC Bank •••• 1234"
                 style={styles.input}
               />
 
@@ -508,10 +497,7 @@ export default function App() {
                 /r/{r.slug}/t/1 • {r.counts.tables} tables • {r.counts.orders} orders
               </Text>
               {r.ownerUpiId && (
-                <Text style={styles.muted}>
-                  UPI: {r.ownerUpiId}
-                  {r.ownerBankName ? ` (${r.ownerBankName})` : ''}
-                </Text>
+                <Text style={styles.muted}>UPI: {r.ownerUpiId}</Text>
               )}
               <View style={styles.chipRow}>
                 <TouchableOpacity

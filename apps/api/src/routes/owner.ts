@@ -687,31 +687,27 @@ ownerRouter.get('/streaks', async (req: AuthedRequest, res) => {
 });
 
 const payoutSchema = z.object({
-  ownerAccountHolder: z.string().trim().max(100).optional(),
-  ownerBankName: z.string().trim().max(100).optional(),
-  ownerAccountNumber: z.string().trim().max(40).optional(),
-  ownerIfscCode: z.string().trim().max(20).optional(),
   ownerUpiId: z.string().trim().max(80).optional(),
+  ownerUpiQrUrl: z.string().trim().max(500_000).optional(),
   razorpayAccountId: z.string().trim().max(80).optional(),
 });
 
 ownerRouter.patch('/payout-settings', async (req: AuthedRequest, res) => {
   const parsed = payoutSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid payout settings' });
+    res.status(400).json({ error: 'Invalid UPI payout settings' });
     return;
   }
 
   const updated = await prisma.restaurant.update({
     where: { id: req.owner!.restaurantId },
     data: {
-      ownerAccountHolder: parsed.data.ownerAccountHolder || null,
-      ownerBankName: parsed.data.ownerBankName || null,
-      ownerAccountNumber: parsed.data.ownerAccountNumber || null,
-      ownerIfscCode: parsed.data.ownerIfscCode
-        ? parsed.data.ownerIfscCode.toUpperCase()
-        : null,
+      ownerAccountHolder: null,
+      ownerBankName: null,
+      ownerAccountNumber: null,
+      ownerIfscCode: null,
       ownerUpiId: parsed.data.ownerUpiId || null,
+      ownerUpiQrUrl: parsed.data.ownerUpiQrUrl || null,
       razorpayAccountId: parsed.data.razorpayAccountId || null,
     },
   });

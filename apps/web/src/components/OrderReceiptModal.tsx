@@ -181,10 +181,7 @@ export function OrderReceiptModal({
             {order.paymentSource === 'ONLINE' && restaurant.ownerUpiId && (
               <div className="flex justify-between">
                 <span className="text-stone-500">Credited To</span>
-                <span className="font-bold">
-                  {restaurant.ownerUpiId}
-                  {restaurant.ownerBankName ? ` (${restaurant.ownerBankName})` : ''}
-                </span>
+                <span className="font-bold">{restaurant.ownerUpiId}</span>
               </div>
             )}
           </div>
