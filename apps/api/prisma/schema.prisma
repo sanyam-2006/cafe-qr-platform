@@ -17,10 +17,13 @@ model Restaurant {
   accentColor    String           @default("#f59e0b")
   currencySymbol String           @default("₹")
   logoText          String           @default("CF")
-  address           String?
-  ownerUpiId        String?
-  ownerBankName     String?
-  razorpayAccountId String?
+  address            String?
+  ownerUpiId         String?
+  ownerBankName      String?
+  ownerAccountHolder String?
+  ownerAccountNumber String?
+  ownerIfscCode      String?
+  razorpayAccountId  String?
   createdAt         DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   owners         OwnerUser[]

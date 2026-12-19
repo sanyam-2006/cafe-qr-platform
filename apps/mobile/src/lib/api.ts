@@ -7,6 +7,7 @@ import type {
   MenuItemDTO,
   OrderDTO,
   OrderStatus,
+  OwnerPayoutSettings,
   RestaurantBranding,
 } from '@cafe-qr/shared';
 
@@ -195,11 +196,7 @@ export const mobileApi = {
   updatePayoutSettings: (
     baseUrl: string,
     token: string,
-    payload: {
-      ownerUpiId?: string;
-      ownerBankName?: string;
-      razorpayAccountId?: string;
-    },
+    payload: OwnerPayoutSettings,
   ) =>
     mobileFetch<{ restaurant: RestaurantBranding }>(
       baseUrl,

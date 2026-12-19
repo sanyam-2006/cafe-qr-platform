@@ -79,9 +79,13 @@ export function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
   const [payoutOpen, setPayoutOpen] = useState(false);
-  const [upiInput, setUpiInput] = useState('');
+  const [holderInput, setHolderInput] = useState('');
   const [bankInput, setBankInput] = useState('');
+  const [accountNumInput, setAccountNumInput] = useState('');
+  const [ifscInput, setIfscInput] = useState('');
+  const [upiInput, setUpiInput] = useState('');
   const [rzpAccountInput, setRzpAccountInput] = useState('');
+  const [payoutSavedMsg, setPayoutSavedMsg] = useState<string | null>(null);
 
   const refreshAll = useCallback(
     async (
@@ -255,8 +259,13 @@ export function App() {
 
           <button
             onClick={() => {
-              setUpiInput(restaurant.ownerUpiId || '');
+              setHolderInput(restaurant.ownerAccountHolder || '');
               setBankInput(restaurant.ownerBankName || '');
+              setAccountNumInput(restaurant.ownerAccountNumber || '');
+              setIfscInput(restaurant.ownerIfscCode || '');
+              setUpiInput(restaurant.ownerUpiId || '');
+              setRzpAccountInput(restaurant.razorpayAccountId || '');
+              setPayoutSavedMsg(null);
               setPayoutOpen(true);
             }}
             style={{
@@ -273,7 +282,7 @@ export function App() {
               cursor: 'pointer',
             }}
           >
-            <Wallet size={14} /> Payout UPI
+            <Wallet size={14} /> Bank &amp; UPI
           </button>
 
           <button
@@ -320,25 +329,45 @@ export function App() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 16 }}>Owner UPI &amp; Bank Payout Settings</strong>
+              <strong style={{ fontSize: 16 }}>Owner Bank &amp; UPI Details</strong>
               <button onClick={() => setPayoutOpen(false)} style={miniBtnStyle}>
                 <X size={14} />
               </button>
             </div>
             <p style={{ fontSize: 12, color: '#78716c', margin: '6px 0 12px' }}>
-              Customer UPI payments (GPay / PhonePe / Paytm) are sent to this UPI ID.
+              Customer online payments (UPI / Razorpay) settle to these details.
             </p>
             <div style={{ display: 'grid', gap: 10 }}>
               <input
-                placeholder="Your Real UPI ID (e.g. name@okaxis)"
-                value={upiInput}
-                onChange={(e) => setUpiInput(e.target.value)}
+                placeholder="Account Holder Name (e.g. Aarav Mehta)"
+                value={holderInput}
+                onChange={(e) => setHolderInput(e.target.value)}
                 style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
               />
               <input
-                placeholder="Bank Account Label (e.g. HDFC •••• 4821)"
+                placeholder="Bank Name (e.g. HDFC Bank)"
                 value={bankInput}
                 onChange={(e) => setBankInput(e.target.value)}
+                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+              />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <input
+                  placeholder="Account Number"
+                  value={accountNumInput}
+                  onChange={(e) => setAccountNumInput(e.target.value)}
+                  style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+                />
+                <input
+                  placeholder="IFSC Code (e.g. HDFC0001234)"
+                  value={ifscInput}
+                  onChange={(e) => setIfscInput(e.target.value.toUpperCase())}
+                  style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+                />
+              </div>
+              <input
+                placeholder="Real UPI ID (e.g. yourname@okaxis)"
+                value={upiInput}
+                onChange={(e) => setUpiInput(e.target.value)}
                 style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
               />
               <input
@@ -347,17 +376,25 @@ export function App() {
                 onChange={(e) => setRzpAccountInput(e.target.value)}
                 style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
               />
+              {payoutSavedMsg && (
+                <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#166534' }}>
+                  {payoutSavedMsg}
+                </p>
+              )}
               <button
                 onClick={async () => {
                   const res = await ownerApi.updatePayoutSettings(token, {
-                    ownerUpiId: upiInput.trim(),
+                    ownerAccountHolder: holderInput.trim(),
                     ownerBankName: bankInput.trim(),
+                    ownerAccountNumber: accountNumInput.trim(),
+                    ownerIfscCode: ifscInput.trim(),
+                    ownerUpiId: upiInput.trim(),
                     razorpayAccountId: rzpAccountInput.trim(),
                   });
                   setSession((prev) =>
                     prev ? { ...prev, restaurant: res.restaurant } : prev,
                   );
-                  setPayoutOpen(false);
+                  setPayoutSavedMsg('Bank & UPI details saved!');
                 }}
                 style={{
                   padding: '10px 14px',
@@ -369,7 +406,7 @@ export function App() {
                   cursor: 'pointer',
                 }}
               >
-                Save Payout Settings
+                Save Bank &amp; UPI Details
               </button>
             </div>
           </div>

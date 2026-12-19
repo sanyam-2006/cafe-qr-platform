@@ -26,6 +26,19 @@ export interface RestaurantBranding {
   address?: string | null;
   ownerUpiId?: string | null;
   ownerBankName?: string | null;
+  ownerAccountHolder?: string | null;
+  ownerAccountNumber?: string | null;
+  ownerIfscCode?: string | null;
+  razorpayAccountId?: string | null;
+}
+
+export interface OwnerPayoutSettings {
+  ownerAccountHolder?: string;
+  ownerBankName?: string;
+  ownerAccountNumber?: string;
+  ownerIfscCode?: string;
+  ownerUpiId?: string;
+  razorpayAccountId?: string;
 }
 
 export interface MenuCategoryDTO {

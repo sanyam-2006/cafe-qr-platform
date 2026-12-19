@@ -327,6 +327,28 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
     });
 
+    // 6e. Owner can update full Bank & UPI details
+    const bankRes = await fetch(`${baseUrl}/api/owner/payout-settings`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        ownerAccountHolder: 'Aarav Mehta',
+        ownerBankName: 'HDFC Bank',
+        ownerAccountNumber: '50100234564821',
+        ownerIfscCode: 'hdfc0001234',
+        ownerUpiId: 'brewhaven@okaxis',
+      }),
+    });
+    assert.equal(bankRes.status, 200);
+    const bankJson = (await bankRes.json()) as {
+      restaurant: { ownerIfscCode: string; ownerAccountNumber: string };
+    };
+    assert.equal(bankJson.restaurant.ownerIfscCode, 'HDFC0001234');
+    assert.equal(bankJson.restaurant.ownerAccountNumber, '50100234564821');
+
     // 7. New customer scanning Table 6 sees AVAILABLE again
     const freshScan = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,

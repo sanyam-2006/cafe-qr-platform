@@ -72,7 +72,7 @@ ownerRouter.post('/login', async (req, res) => {
 
   res.json({
     token,
-    restaurant: toRestaurantBranding(restaurant),
+    restaurant: toRestaurantBranding(restaurant, true),
     owner: {
       id: owner.id,
       name: owner.name,
@@ -217,7 +217,7 @@ ownerRouter.get('/me', async (req: AuthedRequest, res) => {
     return;
   }
   res.json({
-    restaurant: toRestaurantBranding(restaurant),
+    restaurant: toRestaurantBranding(restaurant, true),
     owner: req.owner,
   });
 });
@@ -686,8 +686,11 @@ ownerRouter.get('/streaks', async (req: AuthedRequest, res) => {
 });
 
 const payoutSchema = z.object({
-  ownerUpiId: z.string().trim().max(80).optional(),
+  ownerAccountHolder: z.string().trim().max(100).optional(),
   ownerBankName: z.string().trim().max(100).optional(),
+  ownerAccountNumber: z.string().trim().max(40).optional(),
+  ownerIfscCode: z.string().trim().max(20).optional(),
+  ownerUpiId: z.string().trim().max(80).optional(),
   razorpayAccountId: z.string().trim().max(80).optional(),
 });
 
@@ -701,11 +704,16 @@ ownerRouter.patch('/payout-settings', async (req: AuthedRequest, res) => {
   const updated = await prisma.restaurant.update({
     where: { id: req.owner!.restaurantId },
     data: {
-      ownerUpiId: parsed.data.ownerUpiId || null,
+      ownerAccountHolder: parsed.data.ownerAccountHolder || null,
       ownerBankName: parsed.data.ownerBankName || null,
+      ownerAccountNumber: parsed.data.ownerAccountNumber || null,
+      ownerIfscCode: parsed.data.ownerIfscCode
+        ? parsed.data.ownerIfscCode.toUpperCase()
+        : null,
+      ownerUpiId: parsed.data.ownerUpiId || null,
       razorpayAccountId: parsed.data.razorpayAccountId || null,
     },
   });
 
-  res.json({ restaurant: toRestaurantBranding(updated) });
+  res.json({ restaurant: toRestaurantBranding(updated, true) });
 });

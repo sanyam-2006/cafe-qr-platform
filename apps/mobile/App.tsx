@@ -112,8 +112,12 @@ export default function App() {
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderDTO | null>(null);
   const [payoutOpen, setPayoutOpen] = useState(false);
-  const [upiInput, setUpiInput] = useState('');
+  const [holderInput, setHolderInput] = useState('');
   const [bankInput, setBankInput] = useState('');
+  const [accountNumInput, setAccountNumInput] = useState('');
+  const [ifscInput, setIfscInput] = useState('');
+  const [upiInput, setUpiInput] = useState('');
+  const [rzpAccountInput, setRzpAccountInput] = useState('');
 
   const loadAll = useCallback(
     async (
@@ -312,13 +316,17 @@ export default function App() {
         <View style={{ flexDirection: 'row', gap: 6 }}>
           <TouchableOpacity
             onPress={() => {
-              setUpiInput(restaurant.ownerUpiId || '');
+              setHolderInput(restaurant.ownerAccountHolder || '');
               setBankInput(restaurant.ownerBankName || '');
+              setAccountNumInput(restaurant.ownerAccountNumber || '');
+              setIfscInput(restaurant.ownerIfscCode || '');
+              setUpiInput(restaurant.ownerUpiId || '');
+              setRzpAccountInput(restaurant.razorpayAccountId || '');
               setPayoutOpen(true);
             }}
             style={styles.logoutBtn}
           >
-            <Text style={styles.logoutText}>UPI</Text>
+            <Text style={styles.logoutText}>Bank/UPI</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setNotifCenterOpen(true)}
@@ -334,7 +342,7 @@ export default function App() {
         </View>
       </View>
 
-      {/* Owner UPI & Bank Payout Settings Modal */}
+      {/* Owner Bank & UPI Details Modal */}
       <Modal
         visible={payoutOpen}
         transparent
@@ -344,47 +352,85 @@ export default function App() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.rowBetween}>
-              <Text style={styles.title}>Owner UPI Payout</Text>
+              <Text style={styles.title}>Bank &amp; UPI Details</Text>
               <TouchableOpacity onPress={() => setPayoutOpen(false)}>
                 <Text style={styles.etaChipText}>Close</Text>
               </TouchableOpacity>
             </View>
-            <Text style={styles.mutedText}>
-              Customer online UPI payments (GPay / PhonePe / Paytm) go to this UPI ID.
-            </Text>
-            <Text style={styles.label}>Real UPI ID</Text>
-            <TextInput
-              value={upiInput}
-              onChangeText={setUpiInput}
-              placeholder="e.g. yourname@okicici"
-              autoCapitalize="none"
-              style={styles.input}
-            />
-            <Text style={styles.label}>Bank Name</Text>
-            <TextInput
-              value={bankInput}
-              onChangeText={setBankInput}
-              placeholder="e.g. HDFC Bank •••• 4821"
-              style={styles.input}
-            />
-            <TouchableOpacity
-              style={styles.greenBtn}
-              onPress={() =>
-                void mobileApi
-                  .updatePayoutSettings(baseUrl, token, {
-                    ownerUpiId: upiInput.trim(),
-                    ownerBankName: bankInput.trim(),
-                  })
-                  .then((res) => {
-                    setSession((prev) =>
-                      prev ? { ...prev, restaurant: res.restaurant } : prev,
-                    );
-                    setPayoutOpen(false);
-                  })
-              }
-            >
-              <Text style={styles.greenBtnText}>Save UPI Settings</Text>
-            </TouchableOpacity>
+            <ScrollView style={{ maxHeight: 420 }}>
+              <Text style={styles.mutedText}>
+                Edit your bank account and UPI ID for customer online payments.
+              </Text>
+              <Text style={styles.label}>Account Holder Name</Text>
+              <TextInput
+                value={holderInput}
+                onChangeText={setHolderInput}
+                placeholder="e.g. Aarav Mehta"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Bank Name</Text>
+              <TextInput
+                value={bankInput}
+                onChangeText={setBankInput}
+                placeholder="e.g. HDFC Bank"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Account Number</Text>
+              <TextInput
+                value={accountNumInput}
+                onChangeText={setAccountNumInput}
+                placeholder="e.g. 50100234564821"
+                keyboardType="numeric"
+                style={styles.input}
+              />
+              <Text style={styles.label}>IFSC Code</Text>
+              <TextInput
+                value={ifscInput}
+                onChangeText={(v) => setIfscInput(v.toUpperCase())}
+                placeholder="e.g. HDFC0001234"
+                autoCapitalize="characters"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Real UPI ID</Text>
+              <TextInput
+                value={upiInput}
+                onChangeText={setUpiInput}
+                placeholder="e.g. yourname@okicici"
+                autoCapitalize="none"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Razorpay Route ID (optional)</Text>
+              <TextInput
+                value={rzpAccountInput}
+                onChangeText={setRzpAccountInput}
+                placeholder="e.g. acc_..."
+                autoCapitalize="none"
+                style={styles.input}
+              />
+              <TouchableOpacity
+                style={styles.greenBtn}
+                onPress={() =>
+                  void mobileApi
+                    .updatePayoutSettings(baseUrl, token, {
+                      ownerAccountHolder: holderInput.trim(),
+                      ownerBankName: bankInput.trim(),
+                      ownerAccountNumber: accountNumInput.trim(),
+                      ownerIfscCode: ifscInput.trim(),
+                      ownerUpiId: upiInput.trim(),
+                      razorpayAccountId: rzpAccountInput.trim(),
+                    })
+                    .then((res) => {
+                      setSession((prev) =>
+                        prev ? { ...prev, restaurant: res.restaurant } : prev,
+                      );
+                      setPayoutOpen(false);
+                      Alert.alert('Saved', 'Bank & UPI details updated.');
+                    })
+                }
+              >
+                <Text style={styles.greenBtnText}>Save Bank &amp; UPI Details</Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>

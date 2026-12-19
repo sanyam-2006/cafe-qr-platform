@@ -17,7 +17,19 @@ import type {
   Restaurant,
 } from '@prisma/client';
 
-export function toRestaurantBranding(r: Restaurant): RestaurantBranding {
+export function toRestaurantBranding(
+  r: Restaurant,
+  includeFullBankDetails = false,
+): RestaurantBranding {
+  const maskedAcct =
+    r.ownerAccountNumber && r.ownerAccountNumber.length >= 4
+      ? `•••• ${r.ownerAccountNumber.slice(-4)}`
+      : null;
+  const publicBankLabel =
+    r.ownerBankName && maskedAcct && !r.ownerBankName.includes('••••')
+      ? `${r.ownerBankName} ${maskedAcct}`
+      : r.ownerBankName;
+
   return {
     id: r.id,
     restaurantCode: r.restaurantCode,
@@ -30,7 +42,15 @@ export function toRestaurantBranding(r: Restaurant): RestaurantBranding {
     logoText: r.logoText,
     address: r.address,
     ownerUpiId: r.ownerUpiId,
-    ownerBankName: r.ownerBankName,
+    ownerBankName: includeFullBankDetails ? r.ownerBankName : publicBankLabel,
+    ...(includeFullBankDetails
+      ? {
+          ownerAccountHolder: r.ownerAccountHolder,
+          ownerAccountNumber: r.ownerAccountNumber,
+          ownerIfscCode: r.ownerIfscCode,
+          razorpayAccountId: r.razorpayAccountId,
+        }
+      : {}),
   };
 }
 

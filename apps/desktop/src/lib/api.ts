@@ -7,6 +7,7 @@ import type {
   MenuItemDTO,
   OrderDTO,
   OrderStatus,
+  OwnerPayoutSettings,
   RestaurantBranding,
 } from '@cafe-qr/shared';
 
@@ -193,14 +194,7 @@ export const ownerApi = {
   },
   getStreaks: (token: string) =>
     authedFetch<{ streaks: CustomerStreakDTO[] }>('/api/owner/streaks', token),
-  updatePayoutSettings: (
-    token: string,
-    payload: {
-      ownerUpiId?: string;
-      ownerBankName?: string;
-      razorpayAccountId?: string;
-    },
-  ) =>
+  updatePayoutSettings: (token: string, payload: OwnerPayoutSettings) =>
     authedFetch<{ restaurant: RestaurantBranding }>(
       '/api/owner/payout-settings',
       token,
