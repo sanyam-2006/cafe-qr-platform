@@ -57,6 +57,30 @@ async function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
+function buildUpiIntentUrl(params: {
+  ownerUpiId: string;
+  restaurantName: string;
+  amount: number;
+  tableNumber: number;
+  upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI';
+  generic?: boolean;
+}): string {
+  const qs = new URLSearchParams({
+    pa: params.ownerUpiId,
+    pn: params.restaurantName,
+    am: params.amount.toFixed(2),
+    cu: 'INR',
+    tn: `Order at ${params.restaurantName} Table #${params.tableNumber}`,
+  });
+
+  if (!params.generic) {
+    if (params.upiApp === 'GPay') return `tez://upi/pay?${qs.toString()}`;
+    if (params.upiApp === 'PhonePe') return `phonepe://pay?${qs.toString()}`;
+    if (params.upiApp === 'Paytm') return `paytmmp://pay?${qs.toString()}`;
+  }
+  return `upi://pay?${qs.toString()}`;
+}
+
 interface TableOrderingViewProps {
   slug: string;
   tableNumber: number;
@@ -79,6 +103,8 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
   const [childrenCount, setChildrenCount] = useState(0);
   const [paymentSource, setPaymentSource] = useState<PaymentSource>('CASH');
   const [upiApp, setUpiApp] = useState<'GPay' | 'PhonePe' | 'Paytm' | 'UPI'>('GPay');
+  const [upiTransactionRef, setUpiTransactionRef] = useState('');
+  const [upiSheetError, setUpiSheetError] = useState<string | null>(null);
   const [razorpaySheet, setRazorpaySheet] = useState<{
     rzp: RazorpayInitResponse;
     items: Array<{ menuItemId: string; quantity: number }>;
@@ -200,6 +226,7 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
 
   async function finalizeOrder(params: {
     items: Array<{ menuItemId: string; quantity: number }>;
+    upiTransactionRef?: string;
     razorpayOrderId?: string;
     razorpayPaymentId?: string;
     razorpaySignature?: string;
@@ -211,6 +238,7 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
       childrenCount,
       paymentSource,
       upiApp: paymentSource === 'ONLINE' ? upiApp : undefined,
+      upiTransactionRef: params.upiTransactionRef,
       razorpayOrderId: params.razorpayOrderId,
       razorpayPaymentId: params.razorpayPaymentId,
       razorpaySignature: params.razorpaySignature,
@@ -325,8 +353,25 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
         return;
       }
 
-      // Razorpay UPI Demo Checkout sheet when merchant keys aren't configured yet
+      // Direct real UPI app launch + UTR verification when Razorpay merchant keys aren't set yet
+      setUpiTransactionRef('');
+      setUpiSheetError(null);
       setRazorpaySheet({ rzp, items });
+
+      if (
+        typeof window !== 'undefined' &&
+        rzp.ownerUpiId &&
+        /Android|iPhone|iPad/i.test(window.navigator.userAgent)
+      ) {
+        const upiUrl = buildUpiIntentUrl({
+          ownerUpiId: rzp.ownerUpiId,
+          restaurantName: rzp.restaurantName,
+          amount: rzp.totalAmount,
+          tableNumber,
+          upiApp,
+        });
+        window.location.href = upiUrl;
+      }
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : 'Failed to place order');
     } finally {
@@ -806,37 +851,37 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
             </div>
           )}
 
-          {/* Razorpay UPI Checkout Confirmation Modal (Demo mode when keys aren't set) */}
+          {/* Real UPI App Payment Sheet (when Razorpay keys aren't configured in .env) */}
           {razorpaySheet && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
               <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
                 <div className="flex items-center justify-between border-b border-stone-100 pb-3">
                   <div>
-                    <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-extrabold text-blue-900">
-                      RAZORPAY • UPI CHECKOUT (TEST MODE)
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-900">
+                      REAL UPI APP PAYMENT • {upiApp}
                     </span>
                     <h3 className="mt-1.5 text-lg font-extrabold text-stone-900">
-                      Pay {formatCurrency(razorpaySheet.rzp.totalAmount, restaurant.currencySymbol)} via{' '}
-                      {upiApp}
+                      Pay{' '}
+                      {formatCurrency(
+                        razorpaySheet.rzp.totalAmount,
+                        restaurant.currencySymbol,
+                      )}{' '}
+                      via {upiApp}
                     </h3>
                   </div>
                 </div>
 
                 <div className="mt-4 space-y-2 rounded-2xl bg-stone-50 p-4 text-xs text-stone-700">
                   <div className="flex justify-between">
-                    <span>Merchant</span>
+                    <span>Pay To</span>
                     <strong>{razorpaySheet.rzp.restaurantName}</strong>
                   </div>
                   <div className="flex justify-between">
-                    <span>Razorpay Order ID</span>
-                    <span className="font-mono">{razorpaySheet.rzp.razorpayOrderId}</span>
+                    <span>Owner UPI ID</span>
+                    <strong>
+                      {razorpaySheet.rzp.ownerUpiId || 'Not configured yet'}
+                    </strong>
                   </div>
-                  {razorpaySheet.rzp.ownerUpiId && (
-                    <div className="flex justify-between">
-                      <span>Owner UPI</span>
-                      <strong>{razorpaySheet.rzp.ownerUpiId}</strong>
-                    </div>
-                  )}
                   {razorpaySheet.rzp.ownerBankName && (
                     <div className="flex justify-between">
                       <span>Owner Bank</span>
@@ -845,13 +890,69 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
                   )}
                 </div>
 
+                {razorpaySheet.rzp.ownerUpiId ? (
+                  <div className="mt-4 space-y-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <a
+                        href={buildUpiIntentUrl({
+                          ownerUpiId: razorpaySheet.rzp.ownerUpiId,
+                          restaurantName: razorpaySheet.rzp.restaurantName,
+                          amount: razorpaySheet.rzp.totalAmount,
+                          tableNumber,
+                          upiApp,
+                        })}
+                        className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
+                      >
+                        Open {upiApp} App
+                      </a>
+                      <a
+                        href={buildUpiIntentUrl({
+                          ownerUpiId: razorpaySheet.rzp.ownerUpiId,
+                          restaurantName: razorpaySheet.rzp.restaurantName,
+                          amount: razorpaySheet.rzp.totalAmount,
+                          tableNumber,
+                          upiApp,
+                          generic: true,
+                        })}
+                        className="flex items-center justify-center rounded-2xl border border-blue-600 bg-blue-50 px-3 py-3 text-center text-xs font-extrabold text-blue-800"
+                      >
+                        Any UPI App
+                      </a>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                        Enter UPI Ref / UTR Number after paying *
+                      </label>
+                      <input
+                        value={upiTransactionRef}
+                        onChange={(e) => setUpiTransactionRef(e.target.value)}
+                        placeholder="e.g. 435412890123 (12-digit UTR)"
+                        className="w-full rounded-xl border border-stone-300 px-3 py-2.5 text-sm focus:border-stone-900 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+                    The restaurant owner hasn&apos;t added a UPI ID yet. Ask the owner
+                    to add their UPI ID in the Owner App under <strong>Payout UPI</strong>,
+                    or add Razorpay keys to <code>apps/api/.env</code>.
+                  </p>
+                )}
+
+                {upiSheetError && (
+                  <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                    {upiSheetError}
+                  </p>
+                )}
+
                 <p className="mt-3 text-[11px] text-stone-500">
-                  Test mode simulation—add live <code>RAZORPAY_KEY_ID</code> &amp;{' '}
-                  <code>RAZORPAY_KEY_SECRET</code> in <code>apps/api/.env</code> for real
-                  Razorpay UPI bank settlements.
+                  Tip: To open the automated Razorpay gateway popup instead of manual UTR,
+                  add <code>RAZORPAY_KEY_ID</code> &amp; <code>RAZORPAY_KEY_SECRET</code>{' '}
+                  in <code>apps/api/.env</code>.
                 </p>
 
-                <div className="mt-5 flex gap-2">
+                <div className="mt-4 flex gap-2">
                   <button
                     type="button"
                     onClick={() => setRazorpaySheet(null)}
@@ -861,21 +962,32 @@ export function TableOrderingView({ slug, tableNumber }: TableOrderingViewProps)
                   </button>
                   <button
                     type="button"
-                    disabled={submitting}
+                    disabled={submitting || !razorpaySheet.rzp.ownerUpiId}
                     onClick={async () => {
+                      setUpiSheetError(null);
+                      if (upiTransactionRef.trim().length < 6) {
+                        setUpiSheetError(
+                          'Please pay in your UPI app and enter the UPI Ref / UTR number (min 6 characters).',
+                        );
+                        return;
+                      }
                       setSubmitting(true);
                       try {
                         await finalizeOrder({
                           items: razorpaySheet.items,
-                          razorpayOrderId: razorpaySheet.rzp.razorpayOrderId,
+                          upiTransactionRef: upiTransactionRef.trim(),
                         });
+                      } catch (err) {
+                        setUpiSheetError(
+                          err instanceof Error ? err.message : 'Verification failed',
+                        );
                       } finally {
                         setSubmitting(false);
                       }
                     }}
-                    className="flex-1 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white shadow"
+                    className="flex-1 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white shadow disabled:opacity-50"
                   >
-                    {submitting ? 'Verifying...' : `Complete ${upiApp} Payment`}
+                    {submitting ? 'Confirming...' : 'Confirm Payment & Receipt'}
                   </button>
                 </div>
               </div>

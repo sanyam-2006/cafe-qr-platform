@@ -39,6 +39,7 @@ const placeOrderSchema = z.object({
   childrenCount: z.number().int().min(0).max(50).default(0),
   paymentSource: z.enum(['CASH', 'ONLINE']),
   upiApp: z.string().trim().max(40).optional(),
+  upiTransactionRef: z.string().trim().min(6).max(64).optional(),
   razorpayOrderId: z.string().trim().optional(),
   razorpayPaymentId: z.string().trim().optional(),
   razorpaySignature: z.string().trim().optional(),
@@ -328,6 +329,8 @@ publicRouter.post(
           if (!validSig) {
             throw new Error('RAZORPAY_VERIFICATION_FAILED');
           }
+        } else if (isOnline && !parsed.data.upiTransactionRef) {
+          throw new Error('UPI_REF_REQUIRED');
         }
 
         const paymentStatus = isOnline ? 'PAID' : 'PENDING';
@@ -335,12 +338,13 @@ publicRouter.post(
           ? `UPI (${parsed.data.upiApp || 'Razorpay'})`
           : 'CASH';
         const razorpayOrderId = isOnline
-          ? parsed.data.razorpayOrderId ||
-            `order_demo_${crypto.randomBytes(5).toString('hex')}`
+          ? parsed.data.razorpayOrderId || null
           : null;
         const razorpayPaymentId = isOnline
           ? parsed.data.razorpayPaymentId ||
-            `pay_demo_${crypto.randomBytes(5).toString('hex')}`
+            (parsed.data.upiTransactionRef
+              ? `UTR:${parsed.data.upiTransactionRef}`
+              : null)
           : null;
 
         const createdOrder = await tx.order.create({
@@ -436,6 +440,12 @@ publicRouter.post(
         if (err.message === 'RAZORPAY_VERIFICATION_FAILED') {
           res.status(400).json({
             error: 'Razorpay payment verification failed',
+          });
+          return;
+        }
+        if (err.message === 'UPI_REF_REQUIRED') {
+          res.status(400).json({
+            error: 'Enter the UPI Transaction / UTR Reference ID after paying in your UPI app',
           });
           return;
         }

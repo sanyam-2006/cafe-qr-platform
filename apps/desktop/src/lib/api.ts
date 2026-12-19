@@ -193,4 +193,17 @@ export const ownerApi = {
   },
   getStreaks: (token: string) =>
     authedFetch<{ streaks: CustomerStreakDTO[] }>('/api/owner/streaks', token),
+  updatePayoutSettings: (
+    token: string,
+    payload: {
+      ownerUpiId?: string;
+      ownerBankName?: string;
+      razorpayAccountId?: string;
+    },
+  ) =>
+    authedFetch<{ restaurant: RestaurantBranding }>(
+      '/api/owner/payout-settings',
+      token,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
 };

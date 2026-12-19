@@ -292,6 +292,41 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.ok(rzpJson.razorpayOrderId.startsWith('order_demo_'));
     assert.equal(rzpJson.ownerUpiId, 'brewhaven@okaxis');
 
+    // 6d. Online UPI order requires UTR when Razorpay keys are unset, marks PAID + RESERVED
+    const onlineOrderRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'UPI Guest',
+          customerMobile: '9998887776',
+          adultsCount: 1,
+          childrenCount: 0,
+          paymentSource: 'ONLINE',
+          upiApp: 'GPay',
+          upiTransactionRef: '435412890123',
+          items: [{ menuItemId, quantity: 1 }],
+        }),
+      },
+    );
+    assert.equal(onlineOrderRes.status, 201);
+    const onlineJson = (await onlineOrderRes.json()) as {
+      order: { id: string; paymentStatus: string; razorpayPaymentId: string };
+      table: { status: string };
+    };
+    assert.equal(onlineJson.order.paymentStatus, 'PAID');
+    assert.equal(onlineJson.order.razorpayPaymentId, 'UTR:435412890123');
+    assert.equal(onlineJson.table.status, 'RESERVED');
+
+    // Clean up extra online test order
+    await prisma.orderItem.deleteMany({ where: { orderId: onlineJson.order.id } });
+    await prisma.order.deleteMany({ where: { id: onlineJson.order.id } });
+    await prisma.diningTable.updateMany({
+      where: { activeOrderId: onlineJson.order.id },
+      data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
+    });
+
     // 7. New customer scanning Table 6 sees AVAILABLE again
     const freshScan = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,

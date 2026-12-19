@@ -78,6 +78,10 @@ export function App() {
   const [notifications, setNotifications] = useState<OwnerNotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
+  const [payoutOpen, setPayoutOpen] = useState(false);
+  const [upiInput, setUpiInput] = useState('');
+  const [bankInput, setBankInput] = useState('');
+  const [rzpAccountInput, setRzpAccountInput] = useState('');
 
   const refreshAll = useCallback(
     async (
@@ -250,6 +254,29 @@ export function App() {
           </button>
 
           <button
+            onClick={() => {
+              setUpiInput(restaurant.ownerUpiId || '');
+              setBankInput(restaurant.ownerBankName || '');
+              setPayoutOpen(true);
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 12px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.25)',
+              background: 'transparent',
+              color: '#fff',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <Wallet size={14} /> Payout UPI
+          </button>
+
+          <button
             onClick={() => setSession(null)}
             style={{
               display: 'inline-flex',
@@ -269,6 +296,85 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {payoutOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 75,
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              background: '#fff',
+              borderRadius: 18,
+              padding: 22,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 16 }}>Owner UPI &amp; Bank Payout Settings</strong>
+              <button onClick={() => setPayoutOpen(false)} style={miniBtnStyle}>
+                <X size={14} />
+              </button>
+            </div>
+            <p style={{ fontSize: 12, color: '#78716c', margin: '6px 0 12px' }}>
+              Customer UPI payments (GPay / PhonePe / Paytm) are sent to this UPI ID.
+            </p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <input
+                placeholder="Your Real UPI ID (e.g. name@okaxis)"
+                value={upiInput}
+                onChange={(e) => setUpiInput(e.target.value)}
+                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+              />
+              <input
+                placeholder="Bank Account Label (e.g. HDFC •••• 4821)"
+                value={bankInput}
+                onChange={(e) => setBankInput(e.target.value)}
+                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+              />
+              <input
+                placeholder="Optional Razorpay Route Account ID (acc_...)"
+                value={rzpAccountInput}
+                onChange={(e) => setRzpAccountInput(e.target.value)}
+                style={{ padding: 10, borderRadius: 10, border: '1px solid #d6d3d1', fontSize: 13 }}
+              />
+              <button
+                onClick={async () => {
+                  const res = await ownerApi.updatePayoutSettings(token, {
+                    ownerUpiId: upiInput.trim(),
+                    ownerBankName: bankInput.trim(),
+                    razorpayAccountId: rzpAccountInput.trim(),
+                  });
+                  setSession((prev) =>
+                    prev ? { ...prev, restaurant: res.restaurant } : prev,
+                  );
+                  setPayoutOpen(false);
+                }}
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: restaurant.primaryColor,
+                  color: '#fff',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                Save Payout Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {notifOpen && (
         <div

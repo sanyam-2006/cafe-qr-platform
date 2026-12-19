@@ -97,6 +97,7 @@ export async function placeCustomerOrder(
     childrenCount: number;
     paymentSource: PaymentSource;
     upiApp?: string;
+    upiTransactionRef?: string;
     razorpayOrderId?: string;
     razorpayPaymentId?: string;
     razorpaySignature?: string;

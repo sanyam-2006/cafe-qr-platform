@@ -192,4 +192,19 @@ export const mobileApi = {
       '/api/owner/streaks',
       token,
     ),
+  updatePayoutSettings: (
+    baseUrl: string,
+    token: string,
+    payload: {
+      ownerUpiId?: string;
+      ownerBankName?: string;
+      razorpayAccountId?: string;
+    },
+  ) =>
+    mobileFetch<{ restaurant: RestaurantBranding }>(
+      baseUrl,
+      '/api/owner/payout-settings',
+      token,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
 };

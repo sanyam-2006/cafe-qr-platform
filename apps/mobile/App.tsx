@@ -111,6 +111,9 @@ export default function App() {
   const [notifCenterOpen, setNotifCenterOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderDTO | null>(null);
+  const [payoutOpen, setPayoutOpen] = useState(false);
+  const [upiInput, setUpiInput] = useState('');
+  const [bankInput, setBankInput] = useState('');
 
   const loadAll = useCallback(
     async (
@@ -306,7 +309,17 @@ export default function App() {
             Mobile App • ID: {restaurant.restaurantCode}
           </Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flexDirection: 'row', gap: 6 }}>
+          <TouchableOpacity
+            onPress={() => {
+              setUpiInput(restaurant.ownerUpiId || '');
+              setBankInput(restaurant.ownerBankName || '');
+              setPayoutOpen(true);
+            }}
+            style={styles.logoutBtn}
+          >
+            <Text style={styles.logoutText}>UPI</Text>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setNotifCenterOpen(true)}
             style={styles.logoutBtn}
@@ -320,6 +333,61 @@ export default function App() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Owner UPI & Bank Payout Settings Modal */}
+      <Modal
+        visible={payoutOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPayoutOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.title}>Owner UPI Payout</Text>
+              <TouchableOpacity onPress={() => setPayoutOpen(false)}>
+                <Text style={styles.etaChipText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.mutedText}>
+              Customer online UPI payments (GPay / PhonePe / Paytm) go to this UPI ID.
+            </Text>
+            <Text style={styles.label}>Real UPI ID</Text>
+            <TextInput
+              value={upiInput}
+              onChangeText={setUpiInput}
+              placeholder="e.g. yourname@okicici"
+              autoCapitalize="none"
+              style={styles.input}
+            />
+            <Text style={styles.label}>Bank Name</Text>
+            <TextInput
+              value={bankInput}
+              onChangeText={setBankInput}
+              placeholder="e.g. HDFC Bank •••• 4821"
+              style={styles.input}
+            />
+            <TouchableOpacity
+              style={styles.greenBtn}
+              onPress={() =>
+                void mobileApi
+                  .updatePayoutSettings(baseUrl, token, {
+                    ownerUpiId: upiInput.trim(),
+                    ownerBankName: bankInput.trim(),
+                  })
+                  .then((res) => {
+                    setSession((prev) =>
+                      prev ? { ...prev, restaurant: res.restaurant } : prev,
+                    );
+                    setPayoutOpen(false);
+                  })
+              }
+            >
+              <Text style={styles.greenBtnText}>Save UPI Settings</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Notification Center Modal */}
       <Modal
