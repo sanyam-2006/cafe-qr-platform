@@ -14,7 +14,9 @@ out/
 
 # Environment & secrets
 .env
+.env.vps
 .env*.local
+backups/
 
 # Local SQLite database
 *.db

@@ -1,0 +1,12 @@
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	@backend path /api/* /socket.io/* /health
+	handle @backend {
+		reverse_proxy api:4000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
