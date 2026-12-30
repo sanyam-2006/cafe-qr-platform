@@ -7,7 +7,8 @@
     "start": "expo start --port 8082",
     "android": "expo start --android --port 8082",
     "ios": "expo start --ios --port 8082",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eas-build-post-install": "cd ../.. && npm run build:shared"
   },
   "dependencies": {
     "@cafe-qr/shared": "*",
