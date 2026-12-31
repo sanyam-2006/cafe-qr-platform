@@ -12,6 +12,7 @@ import {
   BarChart3,
   CheckCircle2,
   Copy,
+  FileSpreadsheet,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -214,6 +215,40 @@ export default function SuperAdminPage() {
       setDashSummary(null);
     }
     await loadRestaurants();
+  }
+
+  async function handleDownloadExcel(
+    p: AnalyticsPeriod,
+    rest?: AdminRestaurant,
+    dateValue?: string,
+  ) {
+    try {
+      setError(null);
+      const qs = new URLSearchParams({ period: p });
+      if (dateValue) qs.set('date', dateValue);
+      const url = rest
+        ? `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(
+            rest.id,
+          )}/export/excel?${qs.toString()}`
+        : `${getApiBaseUrl()}/api/admin/export/excel?${qs.toString()}`;
+      const res = await fetch(url, {
+        headers: { 'x-super-admin-key': adminKey },
+      });
+      if (!res.ok) throw new Error('Failed to export Excel sheet');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = rest
+        ? `admin-${rest.restaurantCode}-${p}-report.xlsx`
+        : `admin-all-restaurants-${p}-report.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Excel export failed');
+    }
   }
 
   return (
@@ -498,10 +533,25 @@ export default function SuperAdminPage() {
         </form>
 
         <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-          <h2 className="flex items-center gap-2 text-base font-bold text-stone-900">
-            <Store className="h-4 w-4" />
-            All Created Restaurants ({restaurants.length})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-bold text-stone-900">
+              <Store className="h-4 w-4" />
+              All Created Restaurants ({restaurants.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-1">
+              {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                <button
+                  key={`all-xlsx-${p}`}
+                  type="button"
+                  onClick={() => void handleDownloadExcel(p)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold capitalize text-emerald-900 hover:bg-emerald-100"
+                  title={`Download ${p} Excel report across all restaurants`}
+                >
+                  <FileSpreadsheet className="h-3 w-3" /> All {p} .xlsx
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="space-y-2.5">
             {restaurants.map((r) => (
               <div
@@ -623,6 +673,18 @@ export default function SuperAdminPage() {
                 onChange={(e) => setDashDate(e.target.value)}
                 className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
               />
+              {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                <button
+                  key={`dash-xlsx-${p}`}
+                  type="button"
+                  onClick={() =>
+                    void handleDownloadExcel(p, selectedDashRestaurant, dashDate)
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold capitalize text-emerald-900 hover:bg-emerald-100"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" /> {p} .xlsx
+                </button>
+              ))}
               <button
                 onClick={() => setSelectedDashRestaurant(null)}
                 className="rounded-lg bg-white p-1.5 text-stone-600 shadow-sm"

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   formatCurrency,
+  getOrderInvoiceNumber,
   SOCKET_EVENTS,
   type AnalyticsPeriod,
   type AnalyticsSummaryDTO,
@@ -21,6 +22,7 @@ import {
   Clock,
   CreditCard,
   Download,
+  FileSpreadsheet,
   Flame,
   LogOut,
   Monitor,
@@ -191,7 +193,9 @@ export default function OwnerPortalPage() {
       const payText =
         order.paymentSource === 'CASH'
           ? 'CASH AT TABLE'
-          : `${order.paymentMethodDetail || 'ONLINE'} • PAID`;
+          : order.paymentStatus === 'PAID'
+            ? `${order.paymentMethodDetail || 'ONLINE'} • PAID`
+            : `${order.paymentMethodDetail || 'UPI QR'} • VERIFY PAYMENT`;
       const title = `New Order • Table #${order.tableNumber}`;
       const body = `${order.customerName} (${order.adultsCount}A/${order.childrenCount}C) • ${payText} • ${formatCurrency(order.totalAmount, session.restaurant.currencySymbol)}`;
 
@@ -720,7 +724,9 @@ export default function OwnerPortalPage() {
               <strong>
                 {popupOrder.paymentSource === 'CASH'
                   ? 'CASH AT TABLE'
-                  : `${popupOrder.paymentMethodDetail || 'ONLINE'} • PAID`}
+                  : popupOrder.paymentStatus === 'PAID'
+                    ? `${popupOrder.paymentMethodDetail || 'ONLINE'} • PAID`
+                    : `${popupOrder.paymentMethodDetail || 'UPI QR'} • VERIFY IN APP`}
               </strong>
             </p>
             <div className="mt-3 space-y-1 rounded-xl bg-stone-50 p-3 text-sm">
@@ -739,26 +745,69 @@ export default function OwnerPortalPage() {
                 <span>{formatCurrency(popupOrder.totalAmount, restaurant.currencySymbol)}</span>
               </div>
             </div>
-            <p className="mt-3 text-xs font-bold text-stone-700">Send Baking / Prep Time:</p>
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              {[10, 15, 25].map((mins) => (
-                <button
-                  key={mins}
-                  type="button"
-                  onClick={async () => {
-                    const res = await ownerWebApi.sendEta(token, popupOrder.id, mins);
-                    setOrders((prev) =>
-                      prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
-                    );
-                    setPopupOrder(null);
-                  }}
-                  className="rounded-xl py-2.5 text-xs font-extrabold text-white"
-                  style={{ backgroundColor: restaurant.primaryColor }}
-                >
-                  {mins} min
-                </button>
-              ))}
-            </div>
+            {popupOrder.paymentSource === 'ONLINE' && popupOrder.paymentStatus === 'PENDING' ? (
+              <div className="mt-3 space-y-2">
+                <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                  Check your UPI app first! Confirm only after{' '}
+                  {formatCurrency(popupOrder.totalAmount, restaurant.currencySymbol)} is received.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await ownerWebApi.markPaid(token, popupOrder.id, false);
+                      setOrders((prev) =>
+                        prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
+                      );
+                      setPopupOrder(res.order);
+                    }}
+                    className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white"
+                  >
+                    Confirm Payment Received
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await ownerWebApi.updateStatus(
+                        token,
+                        popupOrder.id,
+                        'CANCELLED',
+                      );
+                      setOrders((prev) =>
+                        prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
+                      );
+                      setPopupOrder(null);
+                    }}
+                    className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700"
+                  >
+                    Not Received
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="mt-3 text-xs font-bold text-stone-700">Send Baking / Prep Time:</p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {[10, 15, 25].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={async () => {
+                        const res = await ownerWebApi.sendEta(token, popupOrder.id, mins);
+                        setOrders((prev) =>
+                          prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
+                        );
+                        setPopupOrder(null);
+                      }}
+                      className="rounded-xl py-2.5 text-xs font-extrabold text-white"
+                      style={{ backgroundColor: restaurant.primaryColor }}
+                    >
+                      {mins} min
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -873,6 +922,28 @@ export default function OwnerPortalPage() {
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                Download Customer &amp; Order Excel (.xlsx):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                  <a
+                    key={p}
+                    href={ownerWebApi.getExcelExportUrl(
+                      token,
+                      p,
+                      orderDate ? { date: orderDate } : undefined,
+                    )}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-3 py-1 text-xs font-bold capitalize text-emerald-900 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3 w-3" /> {p} Excel
+                  </a>
+                ))}
+              </div>
+            </div>
+
             {filteredOrders.length === 0 ? (
               <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-500">
                 No {orderView} orders yet. Scan a Table QR to test live orders!
@@ -889,20 +960,27 @@ export default function OwnerPortalPage() {
                       className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-lg bg-stone-900 px-2.5 py-1 text-xs font-extrabold text-white">
                             Table #{order.tableNumber}
+                          </span>
+                          <span className="rounded-lg bg-stone-100 px-2 py-1 font-mono text-[11px] font-bold text-stone-700">
+                            Invoice No. {getOrderInvoiceNumber(order, restaurant.name)}
                           </span>
                           <span
                             className={`rounded-lg px-2.5 py-1 text-xs font-extrabold ${
                               order.paymentSource === 'CASH'
                                 ? 'bg-amber-100 text-amber-900'
-                                : 'bg-emerald-100 text-emerald-900'
+                                : order.paymentStatus === 'PAID'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : 'bg-sky-100 text-sky-900'
                             }`}
                           >
                             {order.paymentSource === 'CASH'
                               ? `CASH • ${order.paymentStatus}`
-                              : `${order.paymentMethodDetail || 'ONLINE'} • ${order.paymentStatus}`}
+                              : order.paymentStatus === 'PAID'
+                                ? `${order.paymentMethodDetail || 'ONLINE'} • PAID`
+                                : `${order.paymentMethodDetail || 'UPI QR'} • VERIFY PAYMENT`}
                           </span>
                         </div>
                         <span className="text-xs font-bold text-stone-500">
@@ -942,17 +1020,100 @@ export default function OwnerPortalPage() {
                         ))}
                       </div>
 
-                      {isActive && (
-                        <>
-                          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 text-xs font-bold text-stone-500">
-                              <Clock className="h-3.5 w-3.5" /> ETA:
-                            </span>
-                            {[10, 15, 20].map((mins) => (
+                      {isActive &&
+                        (order.paymentSource === 'ONLINE' &&
+                        order.paymentStatus === 'PENDING' ? (
+                          <div className="mt-3 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                            <p className="text-xs font-bold text-amber-900">
+                              Customer tapped &quot;I Have Paid&quot; via{' '}
+                              {order.paymentMethodDetail || 'UPI QR'}. Verify money
+                              arrived in your payment app before confirming!
+                            </p>
+                            <div className="flex flex-wrap gap-2">
                               <button
-                                key={mins}
                                 type="button"
                                 onClick={async () => {
+                                  const res = await ownerWebApi.markPaid(
+                                    token,
+                                    order.id,
+                                    false,
+                                  );
+                                  setOrders((prev) =>
+                                    prev.map((o) =>
+                                      o.id === order.id ? res.order : o,
+                                    ),
+                                  );
+                                }}
+                                className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white"
+                              >
+                                Confirm Payment Received &amp; Start Order
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await ownerWebApi.updateStatus(
+                                    token,
+                                    order.id,
+                                    'CANCELLED',
+                                  );
+                                  setOrders((prev) =>
+                                    prev.map((o) =>
+                                      o.id === order.id ? res.order : o,
+                                    ),
+                                  );
+                                }}
+                                className="rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700"
+                              >
+                                Not Received — Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 text-xs font-bold text-stone-500">
+                                <Clock className="h-3.5 w-3.5" /> ETA:
+                              </span>
+                              {[10, 15, 20].map((mins) => (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await ownerWebApi.sendEta(
+                                      token,
+                                      order.id,
+                                      mins,
+                                    );
+                                    setOrders((prev) =>
+                                      prev.map((o) =>
+                                        o.id === order.id ? res.order : o,
+                                      ),
+                                    );
+                                  }}
+                                  className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-800"
+                                >
+                                  {mins}m
+                                </button>
+                              ))}
+                              <input
+                                type="number"
+                                min={1}
+                                max={120}
+                                placeholder="Min"
+                                value={customEta[order.id] ?? ''}
+                                onChange={(e) =>
+                                  setCustomEta((prev) => ({
+                                    ...prev,
+                                    [order.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const mins = Number(customEta[order.id]);
+                                  if (!mins || mins < 1) return;
                                   const res = await ownerWebApi.sendEta(
                                     token,
                                     order.id,
@@ -964,93 +1125,58 @@ export default function OwnerPortalPage() {
                                     ),
                                   );
                                 }}
-                                className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-800"
+                                className="rounded-lg bg-stone-900 px-2.5 py-1 text-xs font-bold text-white"
                               >
-                                {mins}m
+                                Send
                               </button>
-                            ))}
-                            <input
-                              type="number"
-                              min={1}
-                              max={120}
-                              placeholder="Min"
-                              value={customEta[order.id] ?? ''}
-                              onChange={(e) =>
-                                setCustomEta((prev) => ({
-                                  ...prev,
-                                  [order.id]: e.target.value,
-                                }))
-                              }
-                              className="w-16 rounded-lg border border-stone-300 px-2 py-1 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const mins = Number(customEta[order.id]);
-                                if (!mins || mins < 1) return;
-                                const res = await ownerWebApi.sendEta(
-                                  token,
-                                  order.id,
-                                  mins,
-                                );
-                                setOrders((prev) =>
-                                  prev.map((o) =>
-                                    o.id === order.id ? res.order : o,
-                                  ),
-                                );
-                              }}
-                              className="rounded-lg bg-stone-900 px-2.5 py-1 text-xs font-bold text-white"
-                            >
-                              Send
-                            </button>
-                            {order.etaMinutes && (
-                              <span className="text-xs font-bold text-amber-800">
-                                Sent: {order.etaMinutes}m
-                              </span>
-                            )}
-                          </div>
+                              {order.etaMinutes && (
+                                <span className="text-xs font-bold text-amber-800">
+                                  Sent: {order.etaMinutes}m
+                                </span>
+                              )}
+                            </div>
 
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res = await ownerWebApi.updateStatus(
-                                  token,
-                                  order.id,
-                                  'READY',
-                                );
-                                setOrders((prev) =>
-                                  prev.map((o) => (o.id === order.id ? res.order : o)),
-                                );
-                              }}
-                              className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-800"
-                            >
-                              Mark Ready
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const res =
-                                  order.paymentStatus === 'PENDING'
-                                    ? await ownerWebApi.markPaid(token, order.id, true)
-                                    : await ownerWebApi.updateStatus(
-                                        token,
-                                        order.id,
-                                        'COMPLETED',
-                                      );
-                                setOrders((prev) =>
-                                  prev.map((o) => (o.id === order.id ? res.order : o)),
-                                );
-                              }}
-                              className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white"
-                            >
-                              {order.paymentStatus === 'PENDING'
-                                ? 'Cash Collected & Free Table'
-                                : 'Complete & Free Table'}
-                            </button>
-                          </div>
-                        </>
-                      )}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await ownerWebApi.updateStatus(
+                                    token,
+                                    order.id,
+                                    'READY',
+                                  );
+                                  setOrders((prev) =>
+                                    prev.map((o) => (o.id === order.id ? res.order : o)),
+                                  );
+                                }}
+                                className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-800"
+                              >
+                                Mark Ready
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res =
+                                    order.paymentStatus === 'PENDING'
+                                      ? await ownerWebApi.markPaid(token, order.id, true)
+                                      : await ownerWebApi.updateStatus(
+                                          token,
+                                          order.id,
+                                          'COMPLETED',
+                                        );
+                                  setOrders((prev) =>
+                                    prev.map((o) => (o.id === order.id ? res.order : o)),
+                                  );
+                                }}
+                                className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white"
+                              >
+                                {order.paymentStatus === 'PENDING'
+                                  ? 'Cash Collected & Free Table'
+                                  : 'Complete & Free Table'}
+                              </button>
+                            </div>
+                          </>
+                        ))}
 
                       {order.paymentStatus === 'PAID' && (
                         <div className="mt-3 flex flex-wrap gap-2">
@@ -1452,6 +1578,15 @@ export default function OwnerPortalPage() {
                   }
                   className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
                 />
+                {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
+                  <a
+                    key={`chart-xlsx-${p}`}
+                    href={ownerWebApi.getExcelExportUrl(token, p, analyticsDateFilter)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-bold capitalize text-emerald-900 hover:bg-emerald-100"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" /> {p} .xlsx
+                  </a>
+                ))}
               </div>
             </div>
 

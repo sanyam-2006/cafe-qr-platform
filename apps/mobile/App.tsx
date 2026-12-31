@@ -17,6 +17,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import {
   formatCurrency,
+  getOrderInvoiceNumber,
   SOCKET_EVENTS,
   type AnalyticsPeriod,
   type AnalyticsSummaryDTO,
@@ -729,7 +730,7 @@ export default function App() {
                 {restaurant.name}
               </Text>
               <Text style={styles.mutedText}>
-                Receipt #{receiptOrder.id.slice(-8).toUpperCase()} • Table #
+                Invoice No. {getOrderInvoiceNumber(receiptOrder, restaurant.name)} • Table #
                 {receiptOrder.tableNumber}
               </Text>
               <Text style={styles.mutedText}>
@@ -787,7 +788,7 @@ export default function App() {
                       )
                       .join('\n');
                     void Share.share({
-                      message: `${restaurant.name} (${restaurant.restaurantCode})\nReceipt #${receiptOrder.id.slice(-8).toUpperCase()} • Table #${receiptOrder.tableNumber}\nGuest: ${receiptOrder.customerName} (${receiptOrder.customerMobile})\nMethod: ${receiptOrder.paymentMethodDetail || receiptOrder.paymentSource}\n${lines}\nTotal Paid: ${formatCurrency(receiptOrder.totalAmount, restaurant.currencySymbol)}`,
+                      message: `${restaurant.name} (${restaurant.restaurantCode})\nInvoice No. ${getOrderInvoiceNumber(receiptOrder, restaurant.name)} • Table #${receiptOrder.tableNumber}\nGuest: ${receiptOrder.customerName} (${receiptOrder.customerMobile})\nMethod: ${receiptOrder.paymentMethodDetail || receiptOrder.paymentSource}\n${lines}\nTotal Paid: ${formatCurrency(receiptOrder.totalAmount, restaurant.currencySymbol)}`,
                     });
                   }}
                 >
@@ -930,7 +931,9 @@ export default function App() {
                     ? order.paymentStatus === 'PAID'
                       ? 'CASH PAID'
                       : 'CASH (COLLECT)'
-                    : `${order.paymentMethodDetail || 'UPI (Razorpay)'} PAID`}
+                    : order.paymentStatus === 'PAID'
+                      ? `${order.paymentMethodDetail || 'UPI (Razorpay)'} PAID`
+                      : `${order.paymentMethodDetail || 'UPI QR'} VERIFY`}
                 </Text>
               </View>
 

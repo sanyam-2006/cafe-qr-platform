@@ -46,71 +46,104 @@ export function LiveOrderTracker({
     order.orderStatus === 'CANCELLED' ? 'NEW' : order.orderStatus,
   );
   const remaining = formatRemaining(order.etaReadyAt, nowMs);
+  const isAwaitingQrVerification =
+    order.paymentSource === 'ONLINE' && order.paymentStatus === 'PENDING';
 
   return (
     <div className="space-y-5">
-      {/* Live Status & Prep ETA Banner */}
-      <div
-        className="rounded-2xl p-5 text-white shadow-md"
-        style={{ backgroundColor: restaurant.primaryColor }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
-            Table #{order.tableNumber} • Active Session
-          </span>
-          <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold">
-            {order.orderStatus}
-          </span>
-        </div>
+      {/* Live Status & Prep ETA Banner (hidden behind verification wait until owner confirms QR payment) */}
+      {isAwaitingQrVerification ? (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950 shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="rounded-full bg-amber-200 px-3 py-1 text-xs font-bold uppercase tracking-wide text-amber-950">
+              Table #{order.tableNumber} • Payment Verification
+            </span>
+            <span className="rounded-full bg-amber-900 px-3 py-1 text-xs font-bold text-white">
+              AWAITING OWNER CONFIRMATION
+            </span>
+          </div>
 
-        <div className="mt-4 flex items-start gap-3">
-          <Clock className="mt-0.5 h-6 w-6 shrink-0 text-amber-300" />
-          <div>
-            {order.etaMinutes ? (
-              <>
-                <h2 className="text-xl font-bold">
-                  Ready in ~{order.etaMinutes} minutes
-                  {remaining ? ` (${remaining})` : ''}
-                </h2>
-                <p className="mt-1 text-sm text-white/85">
-                  {order.etaNote ||
-                    'The kitchen has received your order and sent your baking/prep time.'}
-                </p>
-              </>
-            ) : (
-              <>
-                <h2 className="text-xl font-bold">Order Sent to Kitchen</h2>
-                <p className="mt-1 text-sm text-white/85">
-                  Waiting for the café owner to confirm your prep/baking time in minutes.
-                </p>
-              </>
-            )}
+          <div className="mt-4 flex items-start gap-3">
+            <Clock className="mt-0.5 h-6 w-6 shrink-0 animate-pulse text-amber-700" />
+            <div>
+              <h2 className="text-xl font-extrabold">
+                Waiting for Owner to Confirm Your Payment
+              </h2>
+              <p className="mt-1 text-sm text-amber-900/90">
+                We notified <strong>{restaurant.name}</strong> about your{' '}
+                <strong>{order.paymentMethodDetail || 'UPI QR'}</strong> payment of{' '}
+                <strong>
+                  {formatCurrency(order.totalAmount, restaurant.currencySymbol)}
+                </strong>
+                . Once the owner sees the money in their payment app and confirms
+                here, your order will be received and kitchen preparation will begin.
+              </p>
+            </div>
           </div>
         </div>
+      ) : (
+        <div
+          className="rounded-2xl p-5 text-white shadow-md"
+          style={{ backgroundColor: restaurant.primaryColor }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
+              Table #{order.tableNumber} • Active Session
+            </span>
+            <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold">
+              {order.orderStatus}
+            </span>
+          </div>
 
-        {/* Progress Steps */}
-        <div className="mt-5 grid grid-cols-4 gap-2">
-          {STEPS.map((step, idx) => {
-            const active = idx <= currentStepIdx;
-            return (
-              <div key={step} className="text-center">
-                <div
-                  className={`mx-auto mb-1.5 flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
-                    active
-                      ? 'bg-amber-400 text-stone-950'
-                      : 'bg-white/15 text-white/60'
-                  }`}
-                >
-                  {active ? <CheckCircle2 className="h-4 w-4" /> : idx + 1}
+          <div className="mt-4 flex items-start gap-3">
+            <Clock className="mt-0.5 h-6 w-6 shrink-0 text-amber-300" />
+            <div>
+              {order.etaMinutes ? (
+                <>
+                  <h2 className="text-xl font-bold">
+                    Ready in ~{order.etaMinutes} minutes
+                    {remaining ? ` (${remaining})` : ''}
+                  </h2>
+                  <p className="mt-1 text-sm text-white/85">
+                    {order.etaNote ||
+                      'The kitchen has received your order and sent your baking/prep time.'}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-xl font-bold">Order Received — Sent to Kitchen</h2>
+                  <p className="mt-1 text-sm text-white/85">
+                    Your order is confirmed! Waiting for the café owner to share your prep/baking time in minutes.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Progress Steps */}
+          <div className="mt-5 grid grid-cols-4 gap-2">
+            {STEPS.map((step, idx) => {
+              const active = idx <= currentStepIdx;
+              return (
+                <div key={step} className="text-center">
+                  <div
+                    className={`mx-auto mb-1.5 flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                      active
+                        ? 'bg-amber-400 text-stone-950'
+                        : 'bg-white/15 text-white/60'
+                    }`}
+                  >
+                    {active ? <CheckCircle2 className="h-4 w-4" /> : idx + 1}
+                  </div>
+                  <span className="block text-[11px] font-medium text-white/90">
+                    {step}
+                  </span>
                 </div>
-                <span className="block text-[11px] font-medium text-white/90">
-                  {step}
-                </span>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Guest & Payment Summary */}
       <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
@@ -146,7 +179,9 @@ export function LiveOrderTracker({
                 ? order.paymentStatus === 'PAID'
                   ? 'CASH • PAID'
                   : 'CASH • PAY AT TABLE/COUNTER'
-                : `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
+                : order.paymentStatus === 'PAID'
+                  ? `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`
+                  : `${order.paymentMethodDetail || 'UPI QR'} • VERIFYING`}
             </span>
           </div>
         </div>

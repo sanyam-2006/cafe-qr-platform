@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { AnalyticsPeriod } from '@cafe-qr/shared';
+import { getOrderInvoiceNumber, type AnalyticsPeriod } from '@cafe-qr/shared';
 import {
   requireOwnerAuth,
   signOwnerToken,
@@ -20,6 +20,7 @@ import {
   toStreakDTO,
 } from '../lib/mappers';
 import { prisma } from '../lib/prisma';
+import { buildOrdersExcelBuffer } from '../lib/xlsxExport';
 import {
   emitMenuUpdated,
   emitOrderUpdated,
@@ -140,7 +141,7 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
     return;
   }
 
-  const receiptNo = order.id.slice(-8).toUpperCase();
+  const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
   const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString();
   const methodLabel =
     order.paymentMethodDetail ||
@@ -162,7 +163,7 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Receipt #${escapeReceiptHtml(receiptNo)}</title>
+    <title>Invoice No. ${escapeReceiptHtml(invoiceNo)}</title>
     <style>
       body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 24px; color: #1c1917; }
       .box { max-width: 400px; margin: 0 auto; border: 1px dashed #a8a29e; border-radius: 12px; padding: 20px; }
@@ -182,7 +183,7 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
       <div class="sub">${escapeReceiptHtml(restaurant.address || '')} • ID: ${escapeReceiptHtml(restaurant.restaurantCode)}</div>
       <div class="hr"></div>
       <div style="font-size:12px; line-height:1.6;">
-        <div><strong>Receipt #:</strong> ${escapeReceiptHtml(receiptNo)}</div>
+        <div><strong>Invoice No.:</strong> ${escapeReceiptHtml(invoiceNo)}</div>
         <div><strong>Table:</strong> #${order.tableNumber}</div>
         <div><strong>Guest:</strong> ${escapeReceiptHtml(order.customerName)} (${escapeReceiptHtml(order.customerMobile)})</div>
         <div><strong>Party:</strong> ${order.adultsCount} Adults, ${order.childrenCount} Children</div>
@@ -209,10 +210,98 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
   if (req.query.download === '1') {
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="receipt-${restaurant.restaurantCode}-T${order.tableNumber}-${receiptNo}.html"`,
+      `attachment; filename="invoice-${restaurant.restaurantCode}-T${order.tableNumber}-${invoiceNo}.html"`,
     );
   }
   res.type('html').send(html);
+});
+
+ownerRouter.get('/export/excel', async (req, res) => {
+  const header = req.headers.authorization;
+  const rawToken = header?.startsWith('Bearer ')
+    ? header.slice(7)
+    : typeof req.query.token === 'string'
+      ? req.query.token
+      : '';
+
+  if (!rawToken) {
+    res.status(401).json({ error: 'Missing owner authorization token' });
+    return;
+  }
+
+  let ownerPayload;
+  try {
+    ownerPayload = verifyOwnerToken(rawToken);
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired owner token' });
+    return;
+  }
+
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: ownerPayload.restaurantId },
+  });
+  if (!restaurant) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+  if (restaurant.isPaused) {
+    res.status(403).json({
+      error:
+        'Your restaurant system is currently paused due to pending payment. Please contact the platform admin to resume.',
+      code: 'ACCOUNT_PAUSED',
+    });
+    return;
+  }
+
+  const rawPeriod = req.query.period;
+  const period: AnalyticsPeriod =
+    rawPeriod === 'monthly' || rawPeriod === 'yearly' ? rawPeriod : 'daily';
+
+  const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
+  const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  const { start, end } = resolveDateRange({
+    period,
+    date: dateStr,
+    from: fromStr,
+    to: toStr,
+  });
+
+  const [orders, streaks] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        restaurantId: restaurant.id,
+        createdAt: end ? { gte: start, lte: end } : { gte: start },
+      },
+      include: { items: true },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.customerStreak.findMany({
+      where: { restaurantId: restaurant.id },
+    }),
+  ]);
+
+  const buffer = buildOrdersExcelBuffer({
+    reportTitle: `${restaurant.name} (${restaurant.restaurantCode})`,
+    period,
+    dateFilterLabel:
+      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    orders,
+    streaks,
+    defaultRestaurantName: restaurant.name,
+    defaultRestaurantCode: restaurant.restaurantCode,
+  });
+
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="cafeqr-${restaurant.restaurantCode}-${period}-customers.xlsx"`,
+  );
+  res.send(buffer);
 });
 
 ownerRouter.use(requireOwnerAuth);
@@ -293,7 +382,7 @@ ownerRouter.get('/orders', async (req: AuthedRequest, res) => {
     take: 100,
   });
 
-  res.json({ orders: orders.map(toOrderDTO) });
+  res.json({ orders: orders.map((o) => toOrderDTO(o)) });
 });
 
 const etaSchema = z.object({

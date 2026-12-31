@@ -5,6 +5,7 @@ import { buildAnalyticsSummary, resolveDateRange } from '../lib/analytics';
 import { hashPassword, requireSuperAdmin } from '../lib/auth';
 import { toRestaurantBranding } from '../lib/mappers';
 import { prisma } from '../lib/prisma';
+import { buildOrdersExcelBuffer } from '../lib/xlsxExport';
 import { emitRestaurantStatusUpdated } from '../realtime/socket';
 
 export const adminRouter = Router();
@@ -287,4 +288,113 @@ adminRouter.patch('/restaurants/:restaurantId/pause', async (req, res) => {
       counts: updated._count,
     },
   });
+});
+
+adminRouter.get('/restaurants/:restaurantId/export/excel', async (req, res) => {
+  const restaurantId = String(req.params.restaurantId);
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: restaurantId },
+  });
+  if (!restaurant) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+
+  const rawPeriod = req.query.period;
+  const period: AnalyticsPeriod =
+    rawPeriod === 'monthly' || rawPeriod === 'yearly' ? rawPeriod : 'daily';
+
+  const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
+  const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  const { start, end } = resolveDateRange({
+    period,
+    date: dateStr,
+    from: fromStr,
+    to: toStr,
+  });
+
+  const [orders, streaks] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        restaurantId: restaurant.id,
+        createdAt: end ? { gte: start, lte: end } : { gte: start },
+      },
+      include: { items: true },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.customerStreak.findMany({
+      where: { restaurantId: restaurant.id },
+    }),
+  ]);
+
+  const buffer = buildOrdersExcelBuffer({
+    reportTitle: `Admin Report — ${restaurant.name} (${restaurant.restaurantCode})`,
+    period,
+    dateFilterLabel:
+      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    orders,
+    streaks,
+    defaultRestaurantName: restaurant.name,
+    defaultRestaurantCode: restaurant.restaurantCode,
+  });
+
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="admin-${restaurant.restaurantCode}-${period}-report.xlsx"`,
+  );
+  res.send(buffer);
+});
+
+adminRouter.get('/export/excel', async (req, res) => {
+  const rawPeriod = req.query.period;
+  const period: AnalyticsPeriod =
+    rawPeriod === 'monthly' || rawPeriod === 'yearly' ? rawPeriod : 'daily';
+
+  const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
+  const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
+  const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+  const { start, end } = resolveDateRange({
+    period,
+    date: dateStr,
+    from: fromStr,
+    to: toStr,
+  });
+
+  const orders = await prisma.order.findMany({
+    where: {
+      createdAt: end ? { gte: start, lte: end } : { gte: start },
+    },
+    include: {
+      items: true,
+      restaurant: {
+        select: { name: true, restaurantCode: true, currencySymbol: true },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const buffer = buildOrdersExcelBuffer({
+    reportTitle: 'Super Admin — All Restaurants Report',
+    period,
+    dateFilterLabel:
+      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    orders,
+  });
+
+  res.setHeader(
+    'Content-Type',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="admin-all-restaurants-${period}-report.xlsx"`,
+  );
+  res.send(buffer);
 });

@@ -75,6 +75,7 @@ export interface OrderItemDTO {
 
 export interface OrderDTO {
   id: string;
+  invoiceNumber?: string;
   restaurantId: string;
   tableId: string;
   tableNumber: number;
@@ -185,4 +186,36 @@ export function maskMobileNumber(mobile: string): string {
 
 export function formatCurrency(amount: number, symbol = '₹'): string {
   return `${symbol}${amount.toFixed(2).replace(/\.00$/, '')}`;
+}
+
+export function deriveInvoicePrefix(restaurantName?: string): string {
+  const letters = (restaurantName ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '');
+  if (letters.length >= 4) return letters.slice(0, 4);
+  return (letters + 'CAFE').slice(0, 4);
+}
+
+/**
+ * Returns a strict 10-character alphanumeric Invoice No.:
+ * 4 uppercase alphabets followed by 6 numeric digits (e.g. BREW482910).
+ */
+export function getOrderInvoiceNumber(
+  order: { id: string; invoiceNumber?: string | null },
+  restaurantName?: string,
+): string {
+  if (
+    order.invoiceNumber &&
+    /^[A-Z]{4,5}[0-9]{5,6}$/.test(order.invoiceNumber) &&
+    order.invoiceNumber.length === 10
+  ) {
+    return order.invoiceNumber;
+  }
+  const prefix = deriveInvoicePrefix(restaurantName);
+  let hash = 0;
+  for (let i = 0; i < order.id.length; i += 1) {
+    hash = (hash * 31 + order.id.charCodeAt(i)) >>> 0;
+  }
+  const num = 100000 + (hash % 900000);
+  return `${prefix}${num}`;
 }

@@ -102,8 +102,9 @@ model MenuItem {
 }
 
 model Order {
-  id             String      @id @default(cuid())
-  restaurantId   String
+  id                  String      @id @default(cuid())
+  invoiceNumber       String?
+  restaurantId        String
   restaurant     Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   tableId        String
   table          DiningTable @relation(fields: [tableId], references: [id], onDelete: Cascade)

@@ -54,20 +54,33 @@ export async function scanTableQr(
   slug: string,
   tableNumber: number,
   sessionToken?: string | null,
+  timeoutMs?: number,
 ): Promise<TableScanState> {
   const headers: Record<string, string> = {};
   if (sessionToken) {
     headers['x-table-session'] = sessionToken;
   }
-  const res = await fetch(
-    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan`,
-    { headers, cache: 'no-store' },
-  );
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || 'Unable to load table QR page');
+  const controller = timeoutMs ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
+  try {
+    const res = await fetch(
+      `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan`,
+      {
+        headers,
+        cache: 'no-store',
+        ...(controller ? { signal: controller.signal } : {}),
+      },
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(body.error || 'Unable to load table QR page');
+    }
+    return (await res.json()) as TableScanState;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return (await res.json()) as TableScanState;
 }
 
 export interface RazorpayInitResponse {
@@ -79,6 +92,7 @@ export interface RazorpayInitResponse {
   totalAmount: number;
   restaurantName: string;
   upiQrDataUrl?: string | null;
+  upiUri?: string | null;
 }
 
 export async function createRazorpayUpiOrder(

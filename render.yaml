@@ -28,6 +28,7 @@ services:
     name: cafe-qr-web
     runtime: node
     plan: free
+    healthCheckPath: /api/health
     buildCommand: npm install --workspace=@cafe-qr/shared --workspace=@cafe-qr/web --include-workspace-root && npm run build:cloud:web
     startCommand: npm run start:cloud:web
     envVars:

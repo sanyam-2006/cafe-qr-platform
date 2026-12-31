@@ -266,7 +266,7 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     };
     assert.equal(receiptJson.order.paymentStatus, 'PAID');
 
-    // 6b2. Owner can download paid receipt HTML with attachment disposition
+    // 6b2. Owner can download paid invoice HTML with attachment disposition and Invoice No.
     const ownerReceiptRes = await fetch(
       `${baseUrl}/api/owner/orders/${orderId}/receipt?download=1&token=${encodeURIComponent(ownerToken)}`,
     );
@@ -276,8 +276,37 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
         .get('content-disposition')
         ?.includes('attachment;'),
     );
+    const ownerReceiptHtml = await ownerReceiptRes.text();
+    assert.ok(ownerReceiptHtml.includes('Invoice No.:'));
 
-    // 6c. Razorpay UPI order creation returns DEMO payload when keys are unset
+    // 6b3. Owner & Admin Excel (.xlsx) exports return valid Office Open XML workbooks
+    const ownerExcelRes = await fetch(
+      `${baseUrl}/api/owner/export/excel?period=daily&token=${encodeURIComponent(ownerToken)}`,
+    );
+    assert.equal(ownerExcelRes.status, 200);
+    assert.ok(
+      ownerExcelRes.headers
+        .get('content-type')
+        ?.includes('spreadsheetml.sheet'),
+    );
+    const ownerExcelBuf = Buffer.from(await ownerExcelRes.arrayBuffer());
+    assert.equal(ownerExcelBuf[0], 0x50); // 'P'
+    assert.equal(ownerExcelBuf[1], 0x4b); // 'K'
+
+    const adminExcelRes = await fetch(
+      `${baseUrl}/api/admin/export/excel?period=monthly`,
+      {
+        headers: {
+          'x-super-admin-key': process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key',
+        },
+      },
+    );
+    assert.equal(adminExcelRes.status, 200);
+    const adminExcelBuf = Buffer.from(await adminExcelRes.arrayBuffer());
+    assert.equal(adminExcelBuf[0], 0x50);
+    assert.equal(adminExcelBuf[1], 0x4b);
+
+    // 6c. Razorpay UPI order creation returns DEMO payload + upiUri when keys are unset
     const rzpRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/razorpay-order`,
       {
@@ -291,12 +320,13 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       mode: string;
       razorpayOrderId: string;
       upiQrDataUrl: string | null;
+      upiUri: string | null;
     };
     assert.equal(rzpJson.mode, 'DEMO');
     assert.ok(rzpJson.razorpayOrderId.startsWith('order_demo_'));
     assert.ok(rzpJson.upiQrDataUrl?.startsWith('data:image/png;base64,'));
 
-    // 6d. Online UPI order succeeds directly without UTR when Razorpay keys are unset, marks PAID + RESERVED
+    // 6d. Online QR order stays PENDING verification until owner confirms receipt in their app
     const onlineOrderRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
       {
@@ -315,12 +345,53 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     );
     assert.equal(onlineOrderRes.status, 201);
     const onlineJson = (await onlineOrderRes.json()) as {
-      order: { id: string; paymentStatus: string; paymentMethodDetail: string | null };
+      sessionToken: string;
+      order: {
+        id: string;
+        invoiceNumber: string;
+        paymentStatus: string;
+        paymentMethodDetail: string | null;
+      };
       table: { status: string };
     };
-    assert.equal(onlineJson.order.paymentStatus, 'PAID');
-    assert.equal(onlineJson.order.paymentMethodDetail, 'UPI (GPay)');
+    assert.match(onlineJson.order.invoiceNumber, /^[A-Z]{4,5}[0-9]{5,6}$/);
+    assert.equal(onlineJson.order.invoiceNumber.length, 10);
+    assert.equal(onlineJson.order.paymentStatus, 'PENDING');
+    assert.equal(onlineJson.order.paymentMethodDetail, 'UPI QR (GPay)');
     assert.equal(onlineJson.table.status, 'RESERVED');
+
+    // Customer cannot view paid receipt before owner confirms payment
+    const unverifiedReceiptRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${onlineJson.order.id}/receipt`,
+      { headers: { 'x-table-session': onlineJson.sessionToken } },
+    );
+    assert.equal(unverifiedReceiptRes.status, 400);
+
+    // Owner confirms QR payment received (without completing/freeing table yet)
+    const confirmQrRes = await fetch(
+      `${baseUrl}/api/owner/orders/${onlineJson.order.id}/payment`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({ paymentStatus: 'PAID', completeAndFreeTable: false }),
+      },
+    );
+    assert.equal(confirmQrRes.status, 200);
+    const confirmQrJson = (await confirmQrRes.json()) as {
+      order: { paymentStatus: string; orderStatus: string };
+    };
+    assert.equal(confirmQrJson.order.paymentStatus, 'PAID');
+    assert.equal(confirmQrJson.order.orderStatus, 'NEW');
+
+    // Now customer can access paid receipt
+    const verifiedReceiptRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${onlineJson.order.id}/receipt`,
+      { headers: { 'x-table-session': onlineJson.sessionToken } },
+    );
+    assert.equal(verifiedReceiptRes.status, 200);
 
     // Clean up extra online test order
     await prisma.orderItem.deleteMany({ where: { orderId: onlineJson.order.id } });

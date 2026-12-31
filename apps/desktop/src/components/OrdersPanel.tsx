@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   formatCurrency,
+  getOrderInvoiceNumber,
   type OrderDTO,
   type OrderStatus,
   type RestaurantBranding,
@@ -244,7 +245,9 @@ export function OrdersPanel({
                     ? isPendingPay
                       ? 'CASH • COLLECT AT TABLE'
                       : 'CASH • PAID'
-                    : `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
+                    : isPendingPay
+                      ? `${order.paymentMethodDetail || 'UPI QR'} • VERIFY PAYMENT`
+                      : `${order.paymentMethodDetail || 'UPI (Razorpay)'} • PAID`}
                 </span>
                 <p style={{ margin: '6px 0 0', fontSize: 18, fontWeight: 900 }}>
                   {formatCurrency(order.totalAmount, restaurant.currencySymbol)}
@@ -414,7 +417,7 @@ function buildDesktopReceiptHtml(
   order: OrderDTO,
   autoPrint: boolean,
 ): string {
-  const receiptNo = order.id.slice(-8).toUpperCase();
+  const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
   const rows = order.items
     .map(
       (i) =>
@@ -430,7 +433,7 @@ function buildDesktopReceiptHtml(
       <h2 style="margin:0;text-align:center">${restaurant.name}</h2>
       <p style="text-align:center;font-size:12px;margin:4px 0 0;">ID: ${restaurant.restaurantCode} • Table #${order.tableNumber}</p>
       <hr/>
-      <p style="font-size:12px;line-height:1.6;">Receipt #: <strong>${receiptNo}</strong><br/>
+      <p style="font-size:12px;line-height:1.6;">Invoice No.: <strong>${invoiceNo}</strong><br/>
       Guest: ${order.customerName} (${order.customerMobile})<br/>
       Party: ${order.adultsCount} Adults, ${order.childrenCount} Children<br/>
       Method: ${order.paymentMethodDetail || order.paymentSource}<br/>
@@ -464,10 +467,10 @@ export function downloadDesktopReceipt(
   const html = buildDesktopReceiptHtml(restaurant, order, false);
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const receiptNo = order.id.slice(-8).toUpperCase();
+  const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `receipt-${restaurant.restaurantCode}-T${order.tableNumber}-${receiptNo}.html`;
+  link.download = `invoice-${restaurant.restaurantCode}-T${order.tableNumber}-${invoiceNo}.html`;
   link.click();
   URL.revokeObjectURL(url);
 }

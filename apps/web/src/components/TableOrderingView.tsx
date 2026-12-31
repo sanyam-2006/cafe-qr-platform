@@ -76,34 +76,70 @@ function downloadQrDataUrl(qrDataUrl: string, fileName = 'order-payment-qr.png')
   document.body.removeChild(link);
 }
 
-async function sendQrToPaymentApp(params: {
-  qrDataUrl: string;
-  restaurantName: string;
-  amountText: string;
-  upiApp: string;
-}): Promise<'shared' | 'downloaded'> {
-  const fileName = 'order-payment-qr.png';
-  try {
-    const response = await fetch(params.qrDataUrl);
-    const blob = await response.blob();
-    const file = new File([blob], fileName, { type: blob.type || 'image/png' });
-    const nav = window.navigator as Navigator & {
-      canShare?: (data?: ShareData) => boolean;
-    };
-    if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
-      await nav.share({
-        files: [file],
-        title: `Pay ${params.amountText} to ${params.restaurantName}`,
-        text: `Scan / pay ${params.amountText} using ${params.upiApp}`,
-      });
-      return 'shared';
+function detectMobileOs(): 'ios' | 'android' | 'other' {
+  if (typeof navigator === 'undefined') return 'other';
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+  if (/Android/i.test(ua)) return 'android';
+  return 'other';
+}
+
+function buildPaymentAppDeepLink(
+  upiUri: string | null | undefined,
+  app: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI',
+  os: 'ios' | 'android' | 'other',
+): string | null {
+  const raw = upiUri?.trim() || '';
+  const qIndex = raw.indexOf('?');
+  const query = qIndex >= 0 ? raw.slice(qIndex + 1) : '';
+
+  if (os === 'android') {
+    if (!query) {
+      if (app === 'GPay') return 'tez://upi/pay';
+      if (app === 'PhonePe') return 'phonepe://pay';
+      if (app === 'Paytm') return 'paytmmp://pay';
+      return 'upi://pay';
     }
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      return 'shared';
+    if (app === 'GPay') {
+      return `intent://pay?${query}#Intent;scheme=upi;package=com.google.android.apps.nbu.paisa.user;end`;
     }
+    if (app === 'PhonePe') {
+      return `intent://pay?${query}#Intent;scheme=upi;package=com.phonepe.app;end`;
+    }
+    if (app === 'Paytm') {
+      return `intent://pay?${query}#Intent;scheme=upi;package=net.one97.paytm;end`;
+    }
+    return `upi://pay?${query}`;
   }
-  downloadQrDataUrl(params.qrDataUrl, fileName);
+
+  if (os === 'ios') {
+    const suffix = query ? `?${query}` : '';
+    if (app === 'PhonePe') return `phonepe://pay${suffix}`;
+    if (app === 'Paytm') return `paytmmp://pay${suffix}`;
+    return `tez://upi/pay${suffix}`;
+  }
+
+  return query ? `upi://pay?${query}` : null;
+}
+
+function launchPaymentAppDirectly(params: {
+  upiUri?: string | null;
+  qrDataUrl: string;
+  upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI';
+}): 'launched' | 'downloaded' {
+  const os = detectMobileOs();
+  const deepLink = buildPaymentAppDeepLink(params.upiUri, params.upiApp, os);
+
+  if (!params.upiUri) {
+    downloadQrDataUrl(params.qrDataUrl);
+  }
+
+  if (deepLink && typeof window !== 'undefined') {
+    window.location.href = deepLink;
+    return 'launched';
+  }
+
+  downloadQrDataUrl(params.qrDataUrl);
   return 'downloaded';
 }
 
@@ -157,25 +193,66 @@ export function TableOrderingView({
     );
   }, [slug, tableNumber, scanState]);
 
-  const loadState = useCallback(async () => {
-    try {
-      setError(null);
-      const storageKey = getSessionStorageKey(slug, tableNumber);
-      const cookieName = getSessionCookieName(slug, tableNumber);
-      const savedSession =
-        typeof window !== 'undefined' ? window.localStorage.getItem(storageKey) : null;
-      const result = await scanTableQr(slug, tableNumber, savedSession);
-      if (result.state === 'AVAILABLE' && savedSession && typeof window !== 'undefined') {
-        window.localStorage.removeItem(storageKey);
-        document.cookie = `${cookieName}=; path=/; max-age=0`;
+  const loadState = useCallback(
+    async (attempt = 0) => {
+      try {
+        setError(null);
+        const storageKey = getSessionStorageKey(slug, tableNumber);
+        const cookieName = getSessionCookieName(slug, tableNumber);
+        const savedSession =
+          typeof window !== 'undefined' ? window.localStorage.getItem(storageKey) : null;
+        const result = await scanTableQr(slug, tableNumber, savedSession, 12000);
+        if (result.state === 'AVAILABLE' && savedSession && typeof window !== 'undefined') {
+          window.localStorage.removeItem(storageKey);
+          document.cookie = `${cookieName}=; path=/; max-age=0`;
+        }
+        setScanState(result);
+        setLoading(false);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to load menu';
+        const isTransient =
+          attempt < 4 &&
+          (msg.includes('Failed to fetch') ||
+            msg.includes('aborted') ||
+            msg.includes('502') ||
+            msg.includes('503') ||
+            msg.includes('NetworkError'));
+        if (isTransient) {
+          setTimeout(() => {
+            void loadState(attempt + 1);
+          }, 2500);
+          return;
+        }
+        setError(msg);
+        setLoading(false);
       }
-      setScanState(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load menu');
-    } finally {
-      setLoading(false);
-    }
-  }, [slug, tableNumber]);
+    },
+    [slug, tableNumber],
+  );
+
+  // When a customer switches to GPay/PhonePe on iOS/Android and returns, or waits for owner QR confirmation,
+  // refresh state on focus/visibility and poll gently so they never stay stuck if OS paused WebSockets.
+  const awaitingOwnerPayment =
+    scanState?.state === 'ACTIVE_SESSION' &&
+    scanState.order.paymentSource === 'ONLINE' &&
+    scanState.order.paymentStatus === 'PENDING';
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !awaitingOwnerPayment) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const intervalId = setInterval(() => {
+      void loadState();
+    }, 5000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(intervalId);
+    };
+  }, [awaitingOwnerPayment, loadState]);
 
   useEffect(() => {
     // Only fetch on mount if SSR didn't already supply data (or if localStorage has a session token SSR didn't see)
@@ -976,31 +1053,30 @@ export function TableOrderingView({
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={async () => {
+                        onClick={() => {
                           if (!razorpaySheet.rzp.upiQrDataUrl) return;
                           const amountText = formatCurrency(
                             razorpaySheet.rzp.totalAmount,
                             restaurant.currencySymbol,
                           );
-                          const outcome = await sendQrToPaymentApp({
+                          const outcome = launchPaymentAppDirectly({
+                            upiUri: razorpaySheet.rzp.upiUri,
                             qrDataUrl: razorpaySheet.rzp.upiQrDataUrl,
-                            restaurantName: razorpaySheet.rzp.restaurantName,
-                            amountText,
                             upiApp,
                           });
                           if (outcome === 'downloaded') {
                             setQrActionTip(
-                              `QR downloaded as order-payment-qr.png. Open ${upiApp} → Scan any QR → Upload from gallery to pay ${amountText}.`,
+                              `QR saved! Open ${upiApp} → Scan any QR → Upload from gallery to pay ${amountText}, then tap "I Have Paid — Notify Owner".`,
                             );
                           } else {
                             setQrActionTip(
-                              `QR shared to ${upiApp}. Complete payment, then tap Confirm Payment & Receipt.`,
+                              `Opening ${upiApp} only... Complete payment of ${amountText}, return here, and tap "I Have Paid — Notify Owner".`,
                             );
                           }
                         }}
                         className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
                       >
-                        Send QR to {upiApp}
+                        Open {upiApp} to Pay
                       </button>
                       <button
                         type="button"
@@ -1015,6 +1091,33 @@ export function TableOrderingView({
                       >
                         Save QR Image
                       </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                      <span className="text-[11px] font-semibold text-stone-500">
+                        Switch payment app:
+                      </span>
+                      {(['GPay', 'PhonePe', 'Paytm'] as const).map((appOption) => (
+                        <button
+                          key={appOption}
+                          type="button"
+                          onClick={() => {
+                            setUpiApp(appOption);
+                            if (!razorpaySheet.rzp.upiQrDataUrl) return;
+                            launchPaymentAppDirectly({
+                              upiUri: razorpaySheet.rzp.upiUri,
+                              qrDataUrl: razorpaySheet.rzp.upiQrDataUrl,
+                              upiApp: appOption,
+                            });
+                            setQrActionTip(
+                              `Opening ${appOption} directly... After paying, tap "I Have Paid — Notify Owner".`,
+                            );
+                          }}
+                          className="rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                        >
+                          {appOption}
+                        </button>
+                      ))}
                     </div>
 
                     {qrActionTip && (
@@ -1036,7 +1139,11 @@ export function TableOrderingView({
                   </p>
                 )}
 
-                <div className="mt-4 flex gap-2">
+                <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                  After paying, tap <strong>I Have Paid — Notify Owner</strong>. Your order &amp; kitchen timer start once the owner confirms payment arrived on their app.
+                </p>
+
+                <div className="mt-3 flex gap-2">
                   <button
                     type="button"
                     onClick={() => setRazorpaySheet(null)}
@@ -1056,7 +1163,7 @@ export function TableOrderingView({
                         });
                       } catch (err) {
                         setUpiSheetError(
-                          err instanceof Error ? err.message : 'Payment confirmation failed',
+                          err instanceof Error ? err.message : 'Unable to submit payment confirmation',
                         );
                       } finally {
                         setSubmitting(false);
@@ -1064,7 +1171,7 @@ export function TableOrderingView({
                     }}
                     className="flex-1 rounded-2xl bg-emerald-600 py-3 text-xs font-extrabold text-white shadow disabled:opacity-50"
                   >
-                    {submitting ? 'Confirming...' : 'Confirm Payment & Receipt'}
+                    {submitting ? 'Notifying Owner...' : 'I Have Paid — Notify Owner'}
                   </button>
                 </div>
               </div>

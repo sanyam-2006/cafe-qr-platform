@@ -196,4 +196,15 @@ export const ownerWebApi = {
       token,
       { method: 'PATCH', body: JSON.stringify(payload) },
     ),
+  getExcelExportUrl: (
+    token: string,
+    period: AnalyticsPeriod,
+    filter?: DateFilterParams,
+  ) => {
+    const qs = new URLSearchParams({ period, token });
+    if (filter?.date) qs.set('date', filter.date);
+    if (filter?.from) qs.set('from', filter.from);
+    if (filter?.to) qs.set('to', filter.to);
+    return `${getApiBaseUrl()}/api/owner/export/excel?${qs.toString()}`;
+  },
 };

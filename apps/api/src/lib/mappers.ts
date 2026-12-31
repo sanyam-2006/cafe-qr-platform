@@ -1,4 +1,5 @@
 import {
+  getOrderInvoiceNumber,
   maskMobileNumber,
   type CustomerStreakDTO,
   type DiningTableDTO,
@@ -55,9 +56,13 @@ export function toDiningTableDTO(t: DiningTable): DiningTableDTO {
   };
 }
 
-export function toOrderDTO(o: Order & { items: OrderItem[] }): OrderDTO {
+export function toOrderDTO(
+  o: Order & { items: OrderItem[] },
+  restaurantName?: string,
+): OrderDTO {
   return {
     id: o.id,
+    invoiceNumber: getOrderInvoiceNumber(o, restaurantName),
     restaurantId: o.restaurantId,
     tableId: o.tableId,
     tableNumber: o.tableNumber,

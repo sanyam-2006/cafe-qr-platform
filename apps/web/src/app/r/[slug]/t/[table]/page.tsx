@@ -18,7 +18,8 @@ export default async function TableQrPage({
     const cookieStore = await cookies();
     const sessionToken =
       cookieStore.get(getSessionCookieName(slug, tableNumber))?.value ?? null;
-    initialScanState = await scanTableQr(slug, tableNumber, sessionToken);
+    // Keep SSR fast (<1.8s) so Render never hits a 502 gateway timeout if API is cold-starting
+    initialScanState = await scanTableQr(slug, tableNumber, sessionToken, 1800);
   } catch {
     initialScanState = null;
   }

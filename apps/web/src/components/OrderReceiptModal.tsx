@@ -2,6 +2,7 @@
 
 import {
   formatCurrency,
+  getOrderInvoiceNumber,
   type OrderDTO,
   type RestaurantBranding,
 } from '@cafe-qr/shared';
@@ -26,7 +27,7 @@ export function OrderReceiptModal({
   order,
   onClose,
 }: OrderReceiptModalProps) {
-  const receiptNo = order.id.slice(-8).toUpperCase();
+  const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
   const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString();
   const paymentLabel =
     order.paymentMethodDetail ||
@@ -55,7 +56,7 @@ export function OrderReceiptModal({
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Receipt #${escapeHtml(receiptNo)}</title>
+    <title>Invoice No. ${escapeHtml(invoiceNo)}</title>
     <style>
       body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 24px; color: #1c1917; }
       .box { max-width: 380px; margin: 0 auto; border: 1px dashed #a8a29e; border-radius: 12px; padding: 20px; }
@@ -75,7 +76,7 @@ export function OrderReceiptModal({
       <div class="sub">${escapeHtml(restaurant.address || '')} • ID: ${escapeHtml(restaurant.restaurantCode)}</div>
       <div class="hr"></div>
       <div style="font-size:12px; line-height:1.6;">
-        <div><strong>Receipt #:</strong> ${escapeHtml(receiptNo)}</div>
+        <div><strong>Invoice No.:</strong> ${escapeHtml(invoiceNo)}</div>
         <div><strong>Table:</strong> #${order.tableNumber}</div>
         <div><strong>Customer:</strong> ${escapeHtml(order.customerName)} (${escapeHtml(order.customerMobile)})</div>
         <div><strong>Guests:</strong> ${order.adultsCount} Adults, ${order.childrenCount} Children</div>
@@ -143,8 +144,8 @@ export function OrderReceiptModal({
 
           <div className="space-y-1 text-xs text-stone-700">
             <div className="flex justify-between">
-              <span className="text-stone-500">Receipt #</span>
-              <span className="font-bold">{receiptNo}</span>
+              <span className="text-stone-500">Invoice No.</span>
+              <span className="font-mono font-bold">{invoiceNo}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-stone-500">Table</span>

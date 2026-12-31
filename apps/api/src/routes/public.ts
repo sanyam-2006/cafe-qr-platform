@@ -10,6 +10,7 @@ import {
   toStreakDTO,
 } from '../lib/mappers';
 import { recordCustomerVisitStreak } from '../lib/streak';
+import { generateInvoiceNumber } from '../lib/invoice';
 import {
   createRazorpayOrder,
   isRazorpayConfigured,
@@ -150,7 +151,7 @@ publicRouter.get(
             state: 'ACTIVE_SESSION',
             restaurant: toRestaurantBranding(restaurant),
             table: toDiningTableDTO(table),
-            order: toOrderDTO(activeOrder),
+            order: toOrderDTO(activeOrder, restaurant.name),
             streaks: streaks.map((s) => toStreakDTO(s, false)),
           });
           return;
@@ -356,6 +357,7 @@ publicRouter.post(
       totalAmount,
       restaurantName: restaurant.name,
       upiQrDataUrl,
+      upiUri: finalUpiUri,
     });
   },
 );
@@ -434,7 +436,8 @@ publicRouter.post(
 
         const sessionToken = crypto.randomUUID();
         const isOnline = parsed.data.paymentSource === 'ONLINE';
-        if (isOnline && isRazorpayConfigured()) {
+        const razorpayConfigured = isRazorpayConfigured();
+        if (isOnline && razorpayConfigured) {
           const validSig =
             parsed.data.razorpayOrderId &&
             parsed.data.razorpayPaymentId &&
@@ -449,9 +452,17 @@ publicRouter.post(
           }
         }
 
-        const paymentStatus = isOnline ? 'PAID' : 'PENDING';
+        // For direct UPI QR payments (without Razorpay server webhook/keys),
+        // stay PENDING until the restaurant owner verifies receipt on their payment app.
+        const paymentStatus = isOnline
+          ? razorpayConfigured
+            ? 'PAID'
+            : 'PENDING'
+          : 'PENDING';
         const paymentMethodDetail = isOnline
-          ? `UPI (${parsed.data.upiApp || 'Razorpay'})`
+          ? razorpayConfigured
+            ? `UPI (${parsed.data.upiApp || 'Razorpay'})`
+            : `UPI QR (${parsed.data.upiApp || 'UPI'})`
           : 'CASH';
         const razorpayOrderId = isOnline
           ? parsed.data.razorpayOrderId || null
@@ -459,9 +470,11 @@ publicRouter.post(
         const razorpayPaymentId = isOnline
           ? parsed.data.razorpayPaymentId || null
           : null;
+        const invoiceNumber = generateInvoiceNumber(restaurant.name);
 
         const createdOrder = await tx.order.create({
           data: {
+            invoiceNumber,
             restaurantId: restaurant.id,
             tableId: table.id,
             tableNumber: table.tableNumber,
@@ -475,7 +488,7 @@ publicRouter.post(
             paymentMethodDetail,
             razorpayOrderId,
             razorpayPaymentId,
-            paidAt: isOnline ? new Date() : null,
+            paidAt: paymentStatus === 'PAID' ? new Date() : null,
             orderStatus: 'NEW',
             totalAmount,
             items: {
@@ -518,7 +531,7 @@ publicRouter.post(
         };
       });
 
-      const orderDTO = toOrderDTO(result.order);
+      const orderDTO = toOrderDTO(result.order, restaurant.name);
       const tableDTO = toDiningTableDTO(result.table);
       const streakDTOs = result.streaks.map((s) => toStreakDTO(s, false));
 
@@ -603,7 +616,7 @@ publicRouter.get(
 
     res.json({
       restaurant: toRestaurantBranding(restaurant),
-      order: toOrderDTO(order),
+      order: toOrderDTO(order, restaurant.name),
     });
   },
 );
