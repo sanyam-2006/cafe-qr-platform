@@ -557,6 +557,7 @@ export function TableOrderingView({
               {/* Category Pills */}
               <div className="flex gap-2 overflow-x-auto pb-1">
                 <button
+                  type="button"
                   onClick={() => setSelectedCategory('ALL')}
                   className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
                     selectedCategory === 'ALL'
@@ -564,32 +565,45 @@ export function TableOrderingView({
                       : 'border border-stone-200 bg-white text-stone-600'
                   }`}
                 >
-                  All Items
+                  All Items ({scanState.items.length})
                 </button>
-                {scanState.categories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
-                      selectedCategory === cat.id
-                        ? 'bg-stone-900 text-white'
-                        : 'border border-stone-200 bg-white text-stone-600'
-                    }`}
-                  >
-                    {cat.name}
-                  </button>
-                ))}
+                {scanState.categories.map((cat) => {
+                  const catCount = scanState.items.filter(
+                    (item) => item.categoryId === cat.id,
+                  ).length;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`shrink-0 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                        selectedCategory === cat.id
+                          ? 'bg-stone-900 text-white'
+                          : 'border border-stone-200 bg-white text-stone-600'
+                      }`}
+                    >
+                      {cat.name} ({catCount})
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Menu Items List */}
               <div className="space-y-3">
-                {scanState.items
-                  .filter(
+                {(() => {
+                  const filtered = scanState.items.filter(
                     (item) =>
                       selectedCategory === 'ALL' ||
                       item.categoryId === selectedCategory,
-                  )
-                  .map((item) => {
+                  );
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="rounded-2xl border border-stone-200 bg-white p-5 text-center text-xs font-semibold text-stone-500">
+                        No items in this category yet.
+                      </div>
+                    );
+                  }
+                  return filtered.map((item) => {
                     const qty = cart[item.id] ?? 0;
                     return (
                       <div
@@ -660,7 +674,8 @@ export function TableOrderingView({
                         </div>
                       </div>
                     );
-                  })}
+                  });
+                })()}
               </div>
             </div>
           )}

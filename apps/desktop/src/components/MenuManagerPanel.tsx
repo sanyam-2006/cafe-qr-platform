@@ -34,6 +34,7 @@ export function MenuManagerPanel({
 }: MenuManagerPanelProps) {
   const [catName, setCatName] = useState('');
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? '');
+  const [filterCategoryId, setFilterCategoryId] = useState<string>('ALL');
   const [itemName, setItemName] = useState('');
   const [itemDesc, setItemDesc] = useState('');
   const [itemPrice, setItemPrice] = useState('');
@@ -143,11 +144,56 @@ export function MenuManagerPanel({
       </div>
 
       <div style={cardStyle}>
-        <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 800 }}>
-          Live Menu Items ({items.length})
-        </h3>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>
+            Live Menu Items ({items.filter((i) => filterCategoryId === 'ALL' || i.categoryId === filterCategoryId).length})
+          </h3>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            <button
+              type="button"
+              onClick={() => setFilterCategoryId('ALL')}
+              style={{
+                padding: '5px 12px',
+                borderRadius: 999,
+                border: '1px solid #d6d3d1',
+                background: filterCategoryId === 'ALL' ? restaurant.primaryColor : '#fff',
+                color: filterCategoryId === 'ALL' ? '#fff' : '#44403c',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              All ({items.length})
+            </button>
+            {categories.map((cat) => {
+              const count = items.filter((m) => m.categoryId === cat.id).length;
+              const active = filterCategoryId === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setFilterCategoryId(cat.id)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 999,
+                    border: '1px solid #d6d3d1',
+                    background: active ? restaurant.primaryColor : '#fff',
+                    color: active ? '#fff' : '#44403c',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {cat.name} ({count})
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div style={{ display: 'grid', gap: 8 }}>
-          {items.map((item) => (
+          {items
+            .filter((item) => filterCategoryId === 'ALL' || item.categoryId === filterCategoryId)
+            .map((item) => (
             <div
               key={item.id}
               style={{

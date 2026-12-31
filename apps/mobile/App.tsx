@@ -99,6 +99,7 @@ export default function App() {
   const [items, setItems] = useState<MenuItemDTO[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newItemCategoryId, setNewItemCategoryId] = useState('');
+  const [menuFilterCatId, setMenuFilterCatId] = useState<string>('ALL');
   const [newItemName, setNewItemName] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemPrice, setNewItemPrice] = useState('');
@@ -982,7 +983,10 @@ export default function App() {
                         borderColor: restaurant.primaryColor,
                       },
                     ]}
-                    onPress={() => setNewItemCategoryId(cat.id)}
+                    onPress={() => {
+                      setNewItemCategoryId(cat.id);
+                      setMenuFilterCatId(cat.id);
+                    }}
                   >
                     <Text
                       style={[
@@ -1082,50 +1086,113 @@ export default function App() {
               </TouchableOpacity>
             </View>
 
-            {items.map((item) => (
-              <View key={item.id} style={[styles.card, styles.rowBetween]}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={styles.cardTitle}>
-                    {item.isVeg ? '🟢' : '🔴'} {item.name}
-                  </Text>
-                  <Text style={styles.mutedText}>
-                    {formatCurrency(item.price, restaurant.currencySymbol)}
-                    {item.description ? ` • ${item.description}` : ''}
-                  </Text>
-                </View>
-                <View style={{ gap: 6, alignItems: 'flex-end' }}>
-                  <TouchableOpacity
-                    style={item.inStock ? styles.badgeOnline : styles.badgeCash}
-                    onPress={() =>
-                      void mobileApi
-                        .toggleStock(baseUrl, token, item.id, !item.inStock)
-                        .then((res) =>
-                          setItems((prev) =>
-                            prev.map((m) => (m.id === item.id ? res.item : m)),
-                          ),
-                        )
-                    }
+            <View style={styles.card}>
+              <Text style={styles.title}>Menu Items by Category</Text>
+              <View style={[styles.etaRow, { marginTop: 8 }]}>
+                <TouchableOpacity
+                  style={[
+                    styles.etaChip,
+                    menuFilterCatId === 'ALL' && {
+                      backgroundColor: restaurant.primaryColor,
+                      borderColor: restaurant.primaryColor,
+                    },
+                  ]}
+                  onPress={() => setMenuFilterCatId('ALL')}
+                >
+                  <Text
+                    style={[
+                      styles.etaChipText,
+                      menuFilterCatId === 'ALL' && { color: '#fff' },
+                    ]}
                   >
-                    <Text style={styles.stockText}>
-                      {item.inStock ? 'In Stock' : 'Out of Stock'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() =>
-                      void mobileApi
-                        .deleteItem(baseUrl, token, item.id)
-                        .then(() =>
-                          setItems((prev) => prev.filter((m) => m.id !== item.id)),
-                        )
-                    }
-                  >
-                    <Text style={{ color: '#dc2626', fontSize: 11, fontWeight: '700' }}>
-                      Delete
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                    All ({items.length})
+                  </Text>
+                </TouchableOpacity>
+                {categories.map((cat) => {
+                  const catCount = items.filter((m) => m.categoryId === cat.id).length;
+                  const active = menuFilterCatId === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[
+                        styles.etaChip,
+                        active && {
+                          backgroundColor: restaurant.primaryColor,
+                          borderColor: restaurant.primaryColor,
+                        },
+                      ]}
+                      onPress={() => {
+                        setMenuFilterCatId(cat.id);
+                        setNewItemCategoryId(cat.id);
+                      }}
+                    >
+                      <Text style={[styles.etaChipText, active && { color: '#fff' }]}>
+                        {cat.name} ({catCount})
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
-            ))}
+            </View>
+
+            {(() => {
+              const filteredItems = items.filter(
+                (item) => menuFilterCatId === 'ALL' || item.categoryId === menuFilterCatId,
+              );
+              if (filteredItems.length === 0) {
+                return (
+                  <View style={styles.card}>
+                    <Text style={styles.mutedText}>
+                      No items in this category yet. Add one above or tap All.
+                    </Text>
+                  </View>
+                );
+              }
+              return filteredItems.map((item) => (
+                <View key={item.id} style={[styles.card, styles.rowBetween]}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.cardTitle}>
+                      {item.isVeg ? '🟢' : '🔴'} {item.name}
+                    </Text>
+                    <Text style={styles.mutedText}>
+                      {formatCurrency(item.price, restaurant.currencySymbol)}
+                      {item.description ? ` • ${item.description}` : ''}
+                    </Text>
+                  </View>
+                  <View style={{ gap: 6, alignItems: 'flex-end' }}>
+                    <TouchableOpacity
+                      style={item.inStock ? styles.badgeOnline : styles.badgeCash}
+                      onPress={() =>
+                        void mobileApi
+                          .toggleStock(baseUrl, token, item.id, !item.inStock)
+                          .then((res) =>
+                            setItems((prev) =>
+                              prev.map((m) => (m.id === item.id ? res.item : m)),
+                            ),
+                          )
+                      }
+                    >
+                      <Text style={styles.stockText}>
+                        {item.inStock ? 'In Stock' : 'Out of Stock'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() =>
+                        void mobileApi
+                          .deleteItem(baseUrl, token, item.id)
+                          .then(() =>
+                            setItems((prev) => prev.filter((m) => m.id !== item.id)),
+                          )
+                      }
+                    >
+                      <Text style={{ color: '#dc2626', fontSize: 11, fontWeight: '700' }}>
+                        Delete
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ));
+            })()}
           </View>
         )}
 
