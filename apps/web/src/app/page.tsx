@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import type { RestaurantBranding } from '@cafe-qr/shared';
-import { QrCode, ShieldCheck, Store } from 'lucide-react';
+import { Monitor, QrCode, ShieldCheck, Store } from 'lucide-react';
 import { fetchPublicRestaurants } from '@/lib/api';
 
 export const dynamic = 'force-dynamic';
@@ -33,8 +33,15 @@ export default async function HomePage() {
 
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
-            href="/super-admin"
+            href="/owner"
             className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-stone-950 transition hover:bg-amber-400"
+          >
+            <Monitor className="h-4 w-4" />
+            Owner PC / Web Portal
+          </Link>
+          <Link
+            href="/super-admin"
+            className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-white/20"
           >
             <ShieldCheck className="h-4 w-4" />
             Super Admin Onboarding
