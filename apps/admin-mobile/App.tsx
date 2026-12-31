@@ -40,22 +40,27 @@ const THEME_PRESETS = [
   { label: 'Charcoal', primary: '#1c1917', accent: '#f59e0b' },
 ];
 
+const PRODUCTION_API_URL = 'https://cafe-qr-api-ysob.onrender.com';
+const PRODUCTION_WEB_URL = 'https://cafe-qr-web.onrender.com';
+
 function getDefaultApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
   }
-  const scriptURL: string | undefined =
-    NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
-    NativeModules?.SourceCode?.scriptURL;
-  if (scriptURL) {
-    try {
-      const host = new URL(scriptURL).hostname;
-      if (host) return `http://${host}:4000`;
-    } catch {
-      // Fallback to localhost
+  if (__DEV__) {
+    const scriptURL: string | undefined =
+      NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
+      NativeModules?.SourceCode?.scriptURL;
+    if (scriptURL) {
+      try {
+        const host = new URL(scriptURL).hostname;
+        if (host) return `http://${host}:4000`;
+      } catch {
+        // Fallback to production URL below
+      }
     }
   }
-  return 'http://localhost:4000';
+  return PRODUCTION_API_URL;
 }
 
 export default function App() {
@@ -85,7 +90,7 @@ export default function App() {
 
   const webBaseUrl =
     process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/+$/, '') ||
-    apiUrl.replace(':4000', ':3000');
+    (__DEV__ ? apiUrl.replace(':4000', ':3000') : PRODUCTION_WEB_URL);
 
   const loadRestaurants = useCallback(async () => {
     setLoadingList(true);

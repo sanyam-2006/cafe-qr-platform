@@ -56,30 +56,39 @@ interface MobileNotificationItem {
   read: boolean;
 }
 
+const PRODUCTION_API_URL = 'https://cafe-qr-api-ysob.onrender.com';
+const PRODUCTION_WEB_URL = 'https://cafe-qr-web.onrender.com';
+
 function getDefaultApiUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
   }
-  const scriptURL: string | undefined =
-    NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
-    NativeModules?.SourceCode?.scriptURL;
-  if (scriptURL) {
-    try {
-      const host = new URL(scriptURL).hostname;
-      if (host) return `http://${host}:4000`;
-    } catch {
-      // Fallback to localhost
+  if (__DEV__) {
+    const scriptURL: string | undefined =
+      NativeModules?.SourceCode?.getConstants?.()?.scriptURL ??
+      NativeModules?.SourceCode?.scriptURL;
+    if (scriptURL) {
+      try {
+        const host = new URL(scriptURL).hostname;
+        if (host) return `http://${host}:4000`;
+      } catch {
+        // Fallback to production URL below
+      }
     }
   }
-  return 'http://localhost:4000';
+  return PRODUCTION_API_URL;
 }
 
 export default function App() {
   const [baseUrl] = useState(getDefaultApiUrl);
-  const [webBaseUrl, setWebBaseUrl] = useState(() =>
-    process.env.EXPO_PUBLIC_WEB_URL?.replace(/\/+$/, '') ||
-    getDefaultApiUrl().replace(':4000', ':3000'),
-  );
+  const [webBaseUrl, setWebBaseUrl] = useState(() => {
+    if (process.env.EXPO_PUBLIC_WEB_URL) {
+      return process.env.EXPO_PUBLIC_WEB_URL.replace(/\/+$/, '');
+    }
+    return __DEV__
+      ? getDefaultApiUrl().replace(':4000', ':3000')
+      : PRODUCTION_WEB_URL;
+  });
   const [restaurantCode, setRestaurantCode] = useState('RST-1001');
   const [email, setEmail] = useState('owner@brewhaven.cafe');
   const [password, setPassword] = useState('password123');
