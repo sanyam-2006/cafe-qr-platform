@@ -5,6 +5,7 @@ import { buildAnalyticsSummary, resolveDateRange } from '../lib/analytics';
 import { hashPassword, requireSuperAdmin } from '../lib/auth';
 import { toRestaurantBranding } from '../lib/mappers';
 import { prisma } from '../lib/prisma';
+import { emitRestaurantStatusUpdated } from '../realtime/socket';
 
 export const adminRouter = Router();
 
@@ -247,4 +248,43 @@ adminRouter.delete('/restaurants/:restaurantId', async (req, res) => {
   });
 
   res.json({ deleted: true, restaurantCode: existing.restaurantCode });
+});
+
+adminRouter.patch('/restaurants/:restaurantId/pause', async (req, res) => {
+  const restaurantId = String(req.params.restaurantId);
+  const parsed = z.object({ isPaused: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid pause payload' });
+    return;
+  }
+
+  const existing = await prisma.restaurant.findUnique({
+    where: { id: restaurantId },
+  });
+  if (!existing) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+
+  const updated = await prisma.restaurant.update({
+    where: { id: restaurantId },
+    data: {
+      isPaused: parsed.data.isPaused,
+      pausedAt: parsed.data.isPaused ? new Date() : null,
+    },
+    include: {
+      _count: {
+        select: { tables: true, orders: true, menuItems: true },
+      },
+    },
+  });
+
+  emitRestaurantStatusUpdated(updated.id, updated.isPaused);
+
+  res.json({
+    restaurant: {
+      ...toRestaurantBranding(updated),
+      counts: updated._count,
+    },
+  });
 });

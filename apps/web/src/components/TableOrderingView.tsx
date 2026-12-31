@@ -227,9 +227,15 @@ export function TableOrderingView({
       void loadState();
     });
 
+    socket.on(SOCKET_EVENTS.RESTAURANT_STATUS_UPDATED, () => {
+      void loadState();
+    });
+
     socket.on(SOCKET_EVENTS.STREAK_UPDATED, (streaks: CustomerStreakDTO[]) => {
       setScanState((prev) => {
-        if (!prev || prev.state === 'RESERVED') return prev;
+        if (!prev || prev.state === 'RESERVED' || prev.state === 'PAUSED') {
+          return prev;
+        }
         return { ...prev, streaks };
       });
     });
@@ -479,6 +485,21 @@ export function TableOrderingView({
           <p className="mt-3 text-xs text-white/80">{restaurant.address}</p>
         )}
       </header>
+
+      {/* State 0: PAUSED by platform admin */}
+      {scanState.state === 'PAUSED' && (
+        <section className="rounded-3xl border border-red-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-100 text-red-700">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h2 className="mt-4 text-xl font-extrabold text-stone-900">
+            Ordering System Temporarily Paused
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
+            {scanState.message}
+          </p>
+        </section>
+      )}
 
       {/* State 1: RESERVED for any other device */}
       {scanState.state === 'RESERVED' && (

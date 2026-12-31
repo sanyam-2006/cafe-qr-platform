@@ -63,6 +63,15 @@ ownerRouter.post('/login', async (req, res) => {
     return;
   }
 
+  if (restaurant.isPaused) {
+    res.status(403).json({
+      error:
+        'Your restaurant system is currently paused due to pending payment. Please contact the platform admin to resume.',
+      code: 'ACCOUNT_PAUSED',
+    });
+    return;
+  }
+
   const token = signOwnerToken({
     userId: owner.id,
     restaurantId: restaurant.id,

@@ -83,6 +83,7 @@ export function App() {
   const [upiQrUrlInput, setUpiQrUrlInput] = useState('');
   const [upiQrPreviewSrc, setUpiQrPreviewSrc] = useState('');
   const [payoutSavedMsg, setPayoutSavedMsg] = useState<string | null>(null);
+  const [accountPausedMsg, setAccountPausedMsg] = useState<string | null>(null);
 
   const refreshAll = useCallback(
     async (
@@ -91,19 +92,27 @@ export function App() {
       oDate: string,
       aFilter: DateFilterParams,
     ) => {
-      const [o, t, m, a, s] = await Promise.all([
-        ownerApi.getOrders(token, oDate ? { date: oDate } : undefined),
-        ownerApi.getTables(token),
-        ownerApi.getMenu(token),
-        ownerApi.getAnalytics(token, p, aFilter),
-        ownerApi.getStreaks(token),
-      ]);
-      setOrders(o.orders);
-      setTables(t.tables);
-      setCategories(m.categories);
-      setItems(m.items);
-      setAnalytics(a);
-      setStreaks(s.streaks);
+      try {
+        const [o, t, m, a, s] = await Promise.all([
+          ownerApi.getOrders(token, oDate ? { date: oDate } : undefined),
+          ownerApi.getTables(token),
+          ownerApi.getMenu(token),
+          ownerApi.getAnalytics(token, p, aFilter),
+          ownerApi.getStreaks(token),
+        ]);
+        setOrders(o.orders);
+        setTables(t.tables);
+        setCategories(m.categories);
+        setItems(m.items);
+        setAnalytics(a);
+        setStreaks(s.streaks);
+        setAccountPausedMsg(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.toLowerCase().includes('paused')) {
+          setAccountPausedMsg(msg);
+        }
+      }
     },
     [],
   );
@@ -172,13 +181,157 @@ export function App() {
       void ownerApi.getStreaks(session.token).then((s) => setStreaks(s.streaks));
     });
 
+    socket.on(
+      SOCKET_EVENTS.RESTAURANT_STATUS_UPDATED,
+      (payload: { restaurantId: string; isPaused: boolean }) => {
+        if (payload.restaurantId !== session.restaurant.id) return;
+        if (payload.isPaused) {
+          setAccountPausedMsg(
+            'Your restaurant subscription is currently paused due to pending billing. Please contact the platform admin to resume service.',
+          );
+        } else {
+          setAccountPausedMsg(null);
+          void refreshAll(
+            session.token,
+            period,
+            orderDate,
+            analyticsDateFilter,
+          );
+        }
+      },
+    );
+
     return () => {
       socket.disconnect();
     };
-  }, [session, period, analyticsDateFilter]);
+  }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
 
   if (!session) {
     return <OwnerLogin onSuccess={setSession} />;
+  }
+
+  if (accountPausedMsg) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#f8fafc',
+          padding: 24,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 440,
+            background: '#ffffff',
+            border: '1px solid #fecdd3',
+            borderRadius: 20,
+            padding: 32,
+            textAlign: 'center',
+            boxShadow: '0 20px 25px -5px rgba(15, 23, 42, 0.08)',
+          }}
+        >
+          <div
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: '50%',
+              background: '#ffe4e6',
+              color: '#be123c',
+              fontSize: 22,
+              fontWeight: 800,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 12,
+            }}
+          >
+            ||
+          </div>
+          <p
+            style={{
+              fontSize: 12,
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '0.06em',
+              color: '#e11d48',
+              margin: 0,
+            }}
+          >
+            Subscription Paused
+          </p>
+          <h1
+            style={{
+              fontSize: 22,
+              fontWeight: 800,
+              color: '#0f172a',
+              margin: '6px 0 0',
+            }}
+          >
+            {session.restaurant.name}
+          </h1>
+          <p style={{ fontSize: 14, color: '#475569', marginTop: 12 }}>
+            {accountPausedMsg}
+          </p>
+          <p style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>
+            All your menus, tables, orders, receipts, and streaks are safely preserved and will work as usual once resumed.
+          </p>
+          <div
+            style={{
+              marginTop: 24,
+              display: 'flex',
+              gap: 10,
+              justifyContent: 'center',
+              flexWrap: 'wrap',
+            }}
+          >
+            <button
+              onClick={() =>
+                void refreshAll(
+                  session.token,
+                  period,
+                  orderDate,
+                  analyticsDateFilter,
+                )
+              }
+              style={{
+                background: '#0f172a',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 12,
+                padding: '10px 18px',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Check Status Again
+            </button>
+            <button
+              onClick={() => {
+                setAccountPausedMsg(null);
+                setSession(null);
+              }}
+              style={{
+                background: '#ffffff',
+                color: '#334155',
+                border: '1px solid #cbd5e1',
+                borderRadius: 12,
+                padding: '10px 18px',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Switch Restaurant
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const { restaurant, token } = session;

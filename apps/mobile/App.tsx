@@ -127,6 +127,7 @@ export default function App() {
   const [payoutOpen, setPayoutOpen] = useState(false);
   const [upiInput, setUpiInput] = useState('');
   const [upiQrUrlInput, setUpiQrUrlInput] = useState('');
+  const [accountPausedMsg, setAccountPausedMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(
     async (
@@ -135,20 +136,28 @@ export default function App() {
       oDate: string,
       aFilter: DateFilterParams,
     ) => {
-      const [o, t, m, a, s] = await Promise.all([
-        mobileApi.getOrders(baseUrl, token, oDate ? { date: oDate } : undefined),
-        mobileApi.getTables(baseUrl, token),
-        mobileApi.getMenu(baseUrl, token),
-        mobileApi.getAnalytics(baseUrl, token, activePeriod, aFilter),
-        mobileApi.getStreaks(baseUrl, token),
-      ]);
-      setOrders(o.orders);
-      setTables(t.tables);
-      setCategories(m.categories);
-      setItems(m.items);
-      setNewItemCategoryId((prev) => prev || m.categories[0]?.id || '');
-      setAnalytics(a);
-      setStreaks(s.streaks);
+      try {
+        const [o, t, m, a, s] = await Promise.all([
+          mobileApi.getOrders(baseUrl, token, oDate ? { date: oDate } : undefined),
+          mobileApi.getTables(baseUrl, token),
+          mobileApi.getMenu(baseUrl, token),
+          mobileApi.getAnalytics(baseUrl, token, activePeriod, aFilter),
+          mobileApi.getStreaks(baseUrl, token),
+        ]);
+        setOrders(o.orders);
+        setTables(t.tables);
+        setCategories(m.categories);
+        setItems(m.items);
+        setNewItemCategoryId((prev) => prev || m.categories[0]?.id || '');
+        setAnalytics(a);
+        setStreaks(s.streaks);
+        setAccountPausedMsg(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.toLowerCase().includes('paused')) {
+          setAccountPausedMsg(msg);
+        }
+      }
     },
     [baseUrl],
   );
@@ -217,10 +226,30 @@ export default function App() {
       });
     });
 
+    socket.on(
+      SOCKET_EVENTS.RESTAURANT_STATUS_UPDATED,
+      (payload: { restaurantId: string; isPaused: boolean }) => {
+        if (payload.restaurantId !== session.restaurant.id) return;
+        if (payload.isPaused) {
+          setAccountPausedMsg(
+            'Your restaurant subscription is currently paused due to pending billing. Please contact the platform admin to resume service.',
+          );
+        } else {
+          setAccountPausedMsg(null);
+          void loadAll(
+            session.token,
+            period,
+            orderDate,
+            analyticsDateFilter,
+          );
+        }
+      },
+    );
+
     return () => {
       socket.disconnect();
     };
-  }, [baseUrl, session, period, analyticsDateFilter]);
+  }, [baseUrl, session, period, analyticsDateFilter, loadAll]);
 
   async function handleLogin() {
     setLoginError(null);
@@ -291,6 +320,61 @@ export default function App() {
 
           <TouchableOpacity style={styles.primaryBtn} onPress={() => void handleLogin()}>
             <Text style={styles.primaryBtnText}>Connect Mobile App</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (accountPausedMsg) {
+    return (
+      <SafeAreaView style={styles.loginContainer}>
+        <StatusBar style="light" />
+        <View style={styles.loginCard}>
+          <Text
+            style={{
+              color: '#be123c',
+              fontSize: 12,
+              fontWeight: '700',
+              textTransform: 'uppercase',
+            }}
+          >
+            Subscription Paused
+          </Text>
+          <Text style={[styles.title, { marginTop: 6 }]}>
+            {session.restaurant.name}
+          </Text>
+          <Text style={[styles.subtitle, { marginTop: 8, color: '#334155' }]}>
+            {accountPausedMsg}
+          </Text>
+          <Text style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>
+            All your menus, tables, orders, receipts, and streaks are safely preserved and will resume as usual once activated.
+          </Text>
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            onPress={() =>
+              void loadAll(session.token, period, orderDate, analyticsDateFilter)
+            }
+          >
+            <Text style={styles.primaryBtnText}>Check Status Again</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={{
+              marginTop: 10,
+              paddingVertical: 12,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: '#cbd5e1',
+              alignItems: 'center',
+            }}
+            onPress={() => {
+              setAccountPausedMsg(null);
+              setSession(null);
+            }}
+          >
+            <Text style={{ color: '#334155', fontWeight: '600' }}>
+              Switch Restaurant
+            </Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>

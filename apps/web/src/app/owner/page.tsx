@@ -109,6 +109,7 @@ export default function OwnerPortalPage() {
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
   const [liveToast, setLiveToast] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderDTO | null>(null);
+  const [accountPausedMsg, setAccountPausedMsg] = useState<string | null>(null);
 
   // UPI & QR settings
   const [payoutOpen, setPayoutOpen] = useState(false);
@@ -166,11 +167,15 @@ export default function OwnerPortalPage() {
 
   useEffect(() => {
     if (!session) return;
-    void refreshAll(session.token, period, orderDate, analyticsDateFilter).catch(
-      () => {
-        // Keep session active; user can refresh if token expired
-      },
-    );
+    void refreshAll(session.token, period, orderDate, analyticsDateFilter)
+      .then(() => {
+        setAccountPausedMsg(null);
+      })
+      .catch((err) => {
+        if (err instanceof Error && err.message.toLowerCase().includes('paused')) {
+          setAccountPausedMsg(err.message);
+        }
+      });
   }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
 
   useEffect(() => {
@@ -233,10 +238,24 @@ export default function OwnerPortalPage() {
         .then((s) => setStreaks(s.streaks));
     });
 
+    socket.on(
+      SOCKET_EVENTS.RESTAURANT_STATUS_UPDATED,
+      (payload: { restaurantId: string; isPaused: boolean }) => {
+        if (payload.isPaused) {
+          setAccountPausedMsg(
+            'Your restaurant system is currently paused due to pending payment. Please contact the platform admin to resume.',
+          );
+        } else {
+          setAccountPausedMsg(null);
+          void refreshAll(session.token, period, orderDate, analyticsDateFilter);
+        }
+      },
+    );
+
     return () => {
       socket.disconnect();
     };
-  }, [session, period, analyticsDateFilter]);
+  }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -380,6 +399,52 @@ export default function OwnerPortalPage() {
   }
 
   const { restaurant, token } = session;
+
+  if (accountPausedMsg) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-stone-900 p-6">
+        <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-100 text-red-700">
+            <X className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-stone-900">
+            {restaurant.name} — System Paused
+          </h1>
+          <p className="mt-2 text-sm text-stone-600">{accountPausedMsg}</p>
+          <p className="mt-3 rounded-xl bg-stone-50 p-3 text-xs text-stone-500">
+            All your menus, tables, orders, and analytics data remain safely saved and
+            will resume immediately once payment is cleared.
+          </p>
+          <div className="mt-5 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void refreshAll(token, period, orderDate, analyticsDateFilter)
+                  .then(() => setAccountPausedMsg(null))
+                  .catch((err) => {
+                    if (err instanceof Error) setAccountPausedMsg(err.message);
+                  });
+              }}
+              className="flex-1 rounded-xl bg-stone-900 py-2.5 text-xs font-extrabold text-white"
+            >
+              Check Status Again
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAccountPausedMsg(null);
+                persistSession(null);
+              }}
+              className="flex-1 rounded-xl border border-stone-300 py-2.5 text-xs font-bold text-stone-700"
+            >
+              Switch Café
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
   const webOrigin =
     typeof window !== 'undefined' ? window.location.origin : 'https://cafe-qr-web.onrender.com';
 

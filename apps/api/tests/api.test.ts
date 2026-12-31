@@ -167,8 +167,12 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       }),
     });
     assert.equal(loginRes.status, 200);
-    const loginJson = (await loginRes.json()) as { token: string };
+    const loginJson = (await loginRes.json()) as {
+      token: string;
+      restaurant: { id: string };
+    };
     ownerToken = loginJson.token;
+    const brewRestaurantId = loginJson.restaurant.id;
 
     // 1. Scan Table 6 when available
     const scan1 = await fetch(`${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`);
@@ -390,6 +394,51 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       },
     );
     assert.equal(adminDelRes.status, 200);
+
+    // 6g. Admin can pause and resume a restaurant without losing data
+    const adminSecret = process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key';
+    const pauseRes = await fetch(
+      `${baseUrl}/api/admin/restaurants/${brewRestaurantId}/pause`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-super-admin-key': adminSecret,
+        },
+        body: JSON.stringify({ isPaused: true }),
+      },
+    );
+    assert.equal(pauseRes.status, 200);
+    const pausedScan = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+    );
+    assert.equal(pausedScan.status, 200);
+    const pausedScanJson = (await pausedScan.json()) as { state: string };
+    assert.equal(pausedScanJson.state, 'PAUSED');
+
+    const pausedOwnerLogin = await fetch(`${baseUrl}/api/owner/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        restaurantCode: 'RST-1001',
+        email: 'owner@brewhaven.cafe',
+        password: 'password123',
+      }),
+    });
+    assert.equal(pausedOwnerLogin.status, 403);
+
+    const resumeRes = await fetch(
+      `${baseUrl}/api/admin/restaurants/${brewRestaurantId}/pause`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-super-admin-key': adminSecret,
+        },
+        body: JSON.stringify({ isPaused: false }),
+      },
+    );
+    assert.equal(resumeRes.status, 200);
 
     // 7. New customer scanning Table 6 sees AVAILABLE again
     const freshScan = await fetch(

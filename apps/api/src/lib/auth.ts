@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { prisma } from './prisma';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'cafe-qr-dev-secret-change-in-production';
 const SUPER_ADMIN_KEY = process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key';
@@ -39,23 +40,44 @@ export function verifyOwnerToken(token: string): OwnerJwtPayload {
   return jwt.verify(token, JWT_SECRET) as OwnerJwtPayload;
 }
 
-export function requireOwnerAuth(
+export async function requireOwnerAuth(
   req: AuthedRequest,
   res: Response,
   next: NextFunction,
-): void {
+): Promise<void> {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Missing or invalid authorization token' });
     return;
   }
 
+  let payload: OwnerJwtPayload;
   try {
-    req.owner = verifyOwnerToken(header.slice(7));
-    next();
+    payload = verifyOwnerToken(header.slice(7));
   } catch {
     res.status(401).json({ error: 'Invalid or expired owner token' });
+    return;
   }
+
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: payload.restaurantId },
+    select: { isPaused: true },
+  });
+  if (!restaurant) {
+    res.status(401).json({ error: 'Restaurant account no longer exists' });
+    return;
+  }
+  if (restaurant.isPaused) {
+    res.status(403).json({
+      error:
+        'Your restaurant system is currently paused due to pending payment. Please contact the platform admin to resume.',
+      code: 'ACCOUNT_PAUSED',
+    });
+    return;
+  }
+
+  req.owner = payload;
+  next();
 }
 
 export function requireSuperAdmin(

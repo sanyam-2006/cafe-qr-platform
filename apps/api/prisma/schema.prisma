@@ -25,6 +25,8 @@ model Restaurant {
   ownerAccountNumber String?
   ownerIfscCode      String?
   razorpayAccountId  String?
+  isPaused           Boolean          @default(false)
+  pausedAt           DateTime?
   createdAt         DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   owners         OwnerUser[]

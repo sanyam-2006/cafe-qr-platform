@@ -34,6 +34,8 @@ export function toRestaurantBranding(
     address: r.address,
     ownerUpiId: r.ownerUpiId,
     ownerUpiQrUrl: r.ownerUpiQrUrl,
+    isPaused: r.isPaused,
+    pausedAt: r.pausedAt ? r.pausedAt.toISOString() : null,
     ...(includePrivateUpiFields
       ? {
           razorpayAccountId: r.razorpayAccountId,

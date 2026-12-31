@@ -101,6 +101,17 @@ export function emitStreaksUpdated(
   );
 }
 
+export function emitRestaurantStatusUpdated(
+  restaurantId: string,
+  isPaused: boolean,
+): void {
+  if (!io) return;
+  io.to(restaurantRoom(restaurantId)).emit(
+    SOCKET_EVENTS.RESTAURANT_STATUS_UPDATED,
+    { restaurantId, isPaused },
+  );
+}
+
 async function dispatchMobilePushNotifications(order: OrderDTO): Promise<void> {
   try {
     const devices = await prisma.pushDevice.findMany({

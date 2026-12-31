@@ -27,6 +27,8 @@ export interface RestaurantBranding {
   ownerUpiId?: string | null;
   ownerUpiQrUrl?: string | null;
   razorpayAccountId?: string | null;
+  isPaused?: boolean;
+  pausedAt?: string | null;
 }
 
 export interface OwnerPayoutSettings {
@@ -157,6 +159,11 @@ export type TableScanState =
       restaurant: RestaurantBranding;
       table: DiningTableDTO;
       message: string;
+    }
+  | {
+      state: 'PAUSED';
+      restaurant: RestaurantBranding;
+      message: string;
     };
 
 export const SOCKET_EVENTS = {
@@ -167,6 +174,7 @@ export const SOCKET_EVENTS = {
   TABLE_UPDATED: 'table:updated',
   MENU_UPDATED: 'menu:updated',
   STREAK_UPDATED: 'streak:updated',
+  RESTAURANT_STATUS_UPDATED: 'restaurant:status',
 } as const;
 
 export function maskMobileNumber(mobile: string): string {

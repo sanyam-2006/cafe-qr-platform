@@ -12,6 +12,8 @@ import {
   BarChart3,
   CheckCircle2,
   Copy,
+  PauseCircle,
+  PlayCircle,
   Plus,
   Printer,
   Store,
@@ -152,6 +154,37 @@ export default function SuperAdminPage() {
     setOwnerUpiId('');
     setOwnerUpiQrUrl('');
     setOwnerUpiQrPreview('');
+    await loadRestaurants();
+  }
+
+  async function handleTogglePause(r: AdminRestaurant) {
+    const nextPaused = !r.isPaused;
+    if (
+      typeof window !== 'undefined' &&
+      !window.confirm(
+        nextPaused
+          ? `Pause "${r.name}" (${r.restaurantCode})? Customers and the Owner will be locked out until you resume (all data stays safe).`
+          : `Resume "${r.name}" (${r.restaurantCode})? All tables, menus, and orders will work again immediately.`,
+      )
+    ) {
+      return;
+    }
+
+    const res = await fetch(
+      `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(r.id)}/pause`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-super-admin-key': adminKey,
+        },
+        body: JSON.stringify({ isPaused: nextPaused }),
+      },
+    );
+    if (!res.ok) {
+      setError(`Failed to ${nextPaused ? 'pause' : 'resume'} restaurant`);
+      return;
+    }
     await loadRestaurants();
   }
 
@@ -481,12 +514,40 @@ export default function SuperAdminPage() {
                     <span className="ml-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-900">
                       {r.restaurantCode}
                     </span>
+                    <span
+                      className={`ml-1 rounded px-2 py-0.5 text-[10px] font-extrabold ${
+                        r.isPaused
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {r.isPaused ? 'PAUSED' : 'ACTIVE'}
+                    </span>
                   </p>
                   <p className="text-xs text-stone-500">
                     /r/{r.slug}/t/1 • {r.counts.tables} tables • {r.counts.orders} orders
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleTogglePause(r)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                      r.isPaused
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'border border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100'
+                    }`}
+                  >
+                    {r.isPaused ? (
+                      <>
+                        <PlayCircle className="h-3.5 w-3.5" /> Resume
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="h-3.5 w-3.5" /> Pause
+                      </>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={() => setSelectedDashRestaurant(r)}

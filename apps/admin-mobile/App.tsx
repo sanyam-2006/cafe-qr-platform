@@ -138,6 +138,41 @@ export default function App() {
       });
   }, [dashRest, dashPeriod, apiUrl, adminKey]);
 
+  function handleTogglePause(r: AdminRestaurant) {
+    const nextPaused = !r.isPaused;
+    Alert.alert(
+      nextPaused ? 'Pause Restaurant System' : 'Resume Restaurant System',
+      nextPaused
+        ? `Pause "${r.name}" (${r.restaurantCode})? Customers and the Owner will see a paused lock screen until you resume (all data stays safe).`
+        : `Resume "${r.name}" (${r.restaurantCode})? It will immediately work as usual.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: nextPaused ? 'Pause' : 'Resume',
+          onPress: () => {
+            void fetch(
+              `${apiUrl}/api/admin/restaurants/${encodeURIComponent(r.id)}/pause`,
+              {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-super-admin-key': adminKey.trim(),
+                },
+                body: JSON.stringify({ isPaused: nextPaused }),
+              },
+            ).then((res) => {
+              if (res.ok) {
+                void loadRestaurants();
+              } else {
+                Alert.alert('Error', 'Could not update pause status');
+              }
+            });
+          },
+        },
+      ],
+    );
+  }
+
   function handleDeleteRestaurant(r: AdminRestaurant) {
     Alert.alert(
       'Delete Restaurant',
@@ -498,7 +533,19 @@ export default function App() {
             <View key={r.id} style={styles.card}>
               <View style={styles.rowBetween}>
                 <Text style={styles.sectionTitle}>{r.name}</Text>
-                <Text style={styles.codeBadge}>{r.restaurantCode}</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.codeBadge,
+                      r.isPaused
+                        ? { backgroundColor: '#fee2e2', color: '#b91c1c' }
+                        : { backgroundColor: '#dcfce7', color: '#166534' },
+                    ]}
+                  >
+                    {r.isPaused ? 'PAUSED' : 'ACTIVE'}
+                  </Text>
+                  <Text style={styles.codeBadge}>{r.restaurantCode}</Text>
+                </View>
               </View>
               <Text style={styles.muted}>
                 /r/{r.slug}/t/1 • {r.counts.tables} tables • {r.counts.orders} orders
@@ -545,6 +592,24 @@ export default function App() {
                   }
                 >
                   <Text style={styles.chipText}>Share</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.chip,
+                    r.isPaused
+                      ? { backgroundColor: '#dcfce7', borderColor: '#16a34a' }
+                      : { backgroundColor: '#ffedd5', borderColor: '#fb923c' },
+                  ]}
+                  onPress={() => handleTogglePause(r)}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: r.isPaused ? '#166534' : '#9a3412' },
+                    ]}
+                  >
+                    {r.isPaused ? 'Resume' : 'Pause'}
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.chip, { backgroundColor: '#fef2f2', borderColor: '#fca5a5' }]}

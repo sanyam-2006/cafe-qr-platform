@@ -51,6 +51,7 @@ const placeOrderSchema = z
 
 publicRouter.get('/restaurants', async (_req, res) => {
   const restaurants = await prisma.restaurant.findMany({
+    where: { isPaused: false },
     orderBy: { createdAt: 'asc' },
   });
   res.json({ restaurants: restaurants.map((restaurant) => toRestaurantBranding(restaurant)) });
@@ -95,6 +96,15 @@ publicRouter.get(
     });
     if (!restaurant) {
       res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+    if (restaurant.isPaused) {
+      res.json({
+        state: 'PAUSED',
+        restaurant: toRestaurantBranding(restaurant),
+        message:
+          'This restaurant ordering system is temporarily paused. Please contact the café staff.',
+      });
       return;
     }
 
@@ -280,6 +290,10 @@ publicRouter.post(
       res.status(404).json({ error: 'Restaurant not found' });
       return;
     }
+    if (restaurant.isPaused) {
+      res.status(403).json({ error: 'Ordering is temporarily paused for this restaurant' });
+      return;
+    }
 
     const table = await prisma.diningTable.findUnique({
       where: {
@@ -369,6 +383,10 @@ publicRouter.post(
     });
     if (!restaurant) {
       res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+    if (restaurant.isPaused) {
+      res.status(403).json({ error: 'Ordering is temporarily paused for this restaurant' });
       return;
     }
 
@@ -556,6 +574,10 @@ publicRouter.get(
     });
     if (!restaurant) {
       res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+    if (restaurant.isPaused) {
+      res.status(403).json({ error: 'This restaurant system is temporarily paused' });
       return;
     }
 
