@@ -20,11 +20,12 @@ describe('Core utilities', () => {
   });
 
   it('aggregates daily Cash vs Online revenue and guest counts', () => {
-    const now = new Date();
+    const now = new Date('2026-12-31T11:15:00.000Z'); // 4:45 PM IST
     const summary = buildAnalyticsSummary(
       [
         {
           id: '1',
+          invoiceNumber: null,
           restaurantId: 'r1',
           tableId: 't1',
           tableNumber: 1,
@@ -49,6 +50,7 @@ describe('Core utilities', () => {
         },
         {
           id: '2',
+          invoiceNumber: null,
           restaurantId: 'r1',
           tableId: 't2',
           tableNumber: 2,
@@ -81,6 +83,7 @@ describe('Core utilities', () => {
     assert.equal(summary.onlineRevenue, 700);
     assert.equal(summary.totalAdults, 6);
     assert.equal(summary.totalChildren, 3);
+    assert.equal(summary.buckets[0]?.label, '4 PM');
   });
 
   it('resolves daily, monthly, yearly, and custom date ranges', () => {

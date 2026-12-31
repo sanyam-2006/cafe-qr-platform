@@ -28,7 +28,11 @@ export function OrderReceiptModal({
   onClose,
 }: OrderReceiptModalProps) {
   const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
-  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString();
+  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
   const paymentLabel =
     order.paymentMethodDetail ||
     (order.paymentSource === 'CASH' ? 'CASH' : 'UPI (Razorpay)');

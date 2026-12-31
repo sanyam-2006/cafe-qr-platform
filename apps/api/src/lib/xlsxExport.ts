@@ -270,6 +270,18 @@ export function buildXlsxWorkbook(sheets: XlsxSheet[]): Buffer {
   return buildZipBuffer(entries);
 }
 
+function formatIstDateTime(date: Date): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
 export function buildOrdersExcelBuffer(params: {
   reportTitle: string;
   period: AnalyticsPeriod;
@@ -289,7 +301,7 @@ export function buildOrdersExcelBuffer(params: {
       .join(', ');
     return [
       invoiceNo,
-      order.createdAt.toISOString().replace('T', ' ').slice(0, 19),
+      formatIstDateTime(order.paidAt ?? order.createdAt),
       restName,
       restCode,
       order.tableNumber,
@@ -366,7 +378,7 @@ export function buildOrdersExcelBuffer(params: {
         c.adultsTotal,
         c.childrenTotal,
         Number(c.totalSpent.toFixed(2)),
-        c.lastOrderAt.toISOString().replace('T', ' ').slice(0, 19),
+        formatIstDateTime(c.lastOrderAt),
         Array.from(c.modes).join(', '),
         streak ? streak.currentStreak : '',
         streak ? streak.totalVisits : c.ordersCount,
@@ -393,7 +405,7 @@ export function buildOrdersExcelBuffer(params: {
     ['Total Adults Served', summary.totalAdults],
     ['Total Children Served', summary.totalChildren],
     ['Unique Customers', customerRows.length],
-    ['Generated At (UTC)', new Date().toISOString().replace('T', ' ').slice(0, 19)],
+    ['Generated At (IST)', formatIstDateTime(new Date())],
   ];
 
   return buildXlsxWorkbook([

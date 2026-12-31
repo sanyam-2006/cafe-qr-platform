@@ -142,7 +142,11 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
   }
 
   const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
-  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString();
+  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString('en-IN', {
+    timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
   const methodLabel =
     order.paymentMethodDetail ||
     (order.paymentSource === 'CASH' ? 'CASH' : 'UPI (Razorpay)');

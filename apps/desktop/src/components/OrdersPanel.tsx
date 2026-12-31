@@ -439,7 +439,11 @@ function buildDesktopReceiptHtml(
       Method: ${order.paymentMethodDetail || order.paymentSource}<br/>
       ${order.razorpayPaymentId ? `Txn ID: ${order.razorpayPaymentId}<br/>` : ''}
       ${order.paymentSource === 'ONLINE' && restaurant.ownerUpiId ? `Settled To: ${restaurant.ownerUpiId}<br/>` : ''}
-      Paid At: ${new Date(order.paidAt || order.updatedAt).toLocaleString()}</p>
+      Paid At: ${new Date(order.paidAt || order.updatedAt).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })}</p>
       <hr/>
       <table style="width:100%;font-size:12px">${rows}</table>
       <hr/>
