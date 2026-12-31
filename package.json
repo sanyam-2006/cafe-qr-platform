@@ -21,7 +21,9 @@
     "build:cloud:api": "npm run build:shared && node apps/api/scripts/use-postgres.mjs && npm run prisma:generate --workspace=@cafe-qr/api && npm run build:api",
     "start:cloud:api": "npx --workspace=@cafe-qr/api prisma db push --skip-generate && npm run start --workspace=@cafe-qr/api",
     "build:cloud:web": "npm run build:shared && npm run build:web",
-    "start:cloud:web": "npm run start --workspace=@cafe-qr/web"
+    "start:cloud:web": "npm run start --workspace=@cafe-qr/web",
+    "ota:mobile": "npm --workspace=@cafe-qr/mobile exec -- eas-cli update --branch preview --message \"OTA update\"",
+    "ota:admin-mobile": "npm --workspace=@cafe-qr/admin-mobile exec -- eas-cli update --branch preview --message \"OTA update\""
   },
   "overrides": {
     "react": "19.3.1",

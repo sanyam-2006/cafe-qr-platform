@@ -6,6 +6,7 @@
   "build": {
     "preview": {
       "distribution": "internal",
+      "channel": "preview",
       "android": {
         "buildType": "apk"
       },
@@ -15,6 +16,7 @@
       }
     },
     "production": {
+      "channel": "production",
       "env": {
         "EXPO_PUBLIC_API_URL": "https://cafe-qr-api-ysob.onrender.com",
         "EXPO_PUBLIC_WEB_URL": "https://cafe-qr-web.onrender.com"

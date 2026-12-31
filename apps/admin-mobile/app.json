@@ -11,6 +11,13 @@
     },
     "ios": {
       "bundleIdentifier": "com.cafeqr.admin"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }
