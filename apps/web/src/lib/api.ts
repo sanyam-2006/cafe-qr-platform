@@ -60,6 +60,7 @@ export async function scanTableQr(
   sessionToken?: string | null,
   timeoutMs?: number,
   scanToken?: string | null,
+  adminPreview = false,
 ): Promise<TableScanState> {
   const headers: Record<string, string> = {};
   if (sessionToken) {
@@ -72,9 +73,10 @@ export async function scanTableQr(
   const timer = controller
     ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
+  const previewQs = adminPreview ? '?preview=admin' : '';
   try {
     const res = await fetch(
-      `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan`,
+      `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan${previewQs}`,
       {
         headers,
         cache: 'no-store',

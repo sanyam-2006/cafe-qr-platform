@@ -183,6 +183,7 @@ publicRouter.get(
     const scanToken =
       req.header('x-scan-token') ||
       (typeof req.query.scanToken === 'string' ? req.query.scanToken : undefined);
+    const isAdminPreview = req.query.preview === 'admin';
 
     const streaks = await prisma.customerStreak.findMany({
       where: { restaurantId: restaurant.id },
@@ -193,6 +194,31 @@ publicRouter.get(
       ],
       take: 10,
     });
+
+    if (isAdminPreview) {
+      const [categories, items] = await Promise.all([
+        prisma.menuCategory.findMany({
+          where: { restaurantId: restaurant.id },
+          orderBy: { sortOrder: 'asc' },
+        }),
+        prisma.menuItem.findMany({
+          where: { restaurantId: restaurant.id },
+          orderBy: { name: 'asc' },
+        }),
+      ]);
+
+      res.json({
+        state: 'AVAILABLE',
+        restaurant: toRestaurantBranding(restaurant),
+        table: toDiningTableDTO(table),
+        categories,
+        items,
+        streaks: streaks.map((s) => toStreakDTO(s, false)),
+        scanToken: 'admin-preview',
+        scanExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      });
+      return;
+    }
 
     if (table.status === 'RESERVED' && table.activeOrderId) {
       if (

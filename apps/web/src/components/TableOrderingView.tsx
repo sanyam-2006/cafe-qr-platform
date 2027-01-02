@@ -152,12 +152,14 @@ interface TableOrderingViewProps {
   slug: string;
   tableNumber: number;
   initialScanState?: TableScanState | null;
+  adminPreview?: boolean;
 }
 
 export function TableOrderingView({
   slug,
   tableNumber,
   initialScanState = null,
+  adminPreview = false,
 }: TableOrderingViewProps) {
   const [scanState, setScanState] = useState<TableScanState | null>(
     initialScanState,
@@ -234,11 +236,12 @@ export function TableOrderingView({
         const result = await scanTableQr(
           slug,
           tableNumber,
-          savedSession,
+          adminPreview ? null : savedSession,
           12000,
-          savedScanToken,
+          adminPreview ? null : savedScanToken,
+          adminPreview,
         );
-        if (result.state === 'AVAILABLE' && typeof window !== 'undefined') {
+        if (result.state === 'AVAILABLE' && !adminPreview && typeof window !== 'undefined') {
           if (savedSession) {
             window.localStorage.removeItem(storageKey);
             document.cookie = `${cookieName}=; path=/; max-age=0`;
@@ -283,7 +286,7 @@ export function TableOrderingView({
   // Enforce 2-minute inactivity auto-close on QR scan window if customer stops interacting
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!scanState || scanState.state !== 'AVAILABLE') {
+    if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') {
       setScanSecondsLeft(null);
       return;
     }
@@ -340,7 +343,7 @@ export function TableOrderingView({
   // Reset the 2-minute inactivity window when the customer actively uses the menu
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!scanState || scanState.state !== 'AVAILABLE') return;
+    if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') return;
 
     const handleActivity = () => {
       const now = Date.now();
@@ -424,9 +427,9 @@ export function TableOrderingView({
   }, [restLat, restLng, restRadius, restNameForGeo]);
 
   useEffect(() => {
-    if (!scanState || scanState.state !== 'AVAILABLE') return;
+    if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') return;
     verifyGeofence();
-  }, [scanState?.state, verifyGeofence]);
+  }, [adminPreview, scanState?.state, verifyGeofence]);
 
   // When a customer switches to GPay/PhonePe on iOS/Android and returns, or waits for owner QR confirmation,
   // refresh state on focus/visibility and poll gently so they never stay stuck if OS paused WebSockets.
@@ -458,6 +461,7 @@ export function TableOrderingView({
       void loadState();
       return;
     }
+    if (adminPreview) return;
     if (typeof window !== 'undefined') {
       if (initialScanState.state === 'AVAILABLE') {
         const scanKey = getScanStorageKey(slug, tableNumber);
@@ -790,7 +794,7 @@ export function TableOrderingView({
             </div>
           </div>
           <span className="rounded-full bg-black/25 px-3 py-1.5 text-xs font-bold backdrop-blur">
-            Table #{tableNumber}
+            {adminPreview ? 'Admin Preview' : `Table #${tableNumber}`}
           </span>
         </div>
         {restaurant.address && (
@@ -899,9 +903,9 @@ export function TableOrderingView({
         </section>
       )}
 
-      {/* State 3: AVAILABLE fresh menu & ordering (gated by 30m geofence if pinned) */}
+      {/* State 3: AVAILABLE fresh menu & ordering (gated by 30m geofence for customers if pinned; view-only in adminPreview) */}
       {scanState.state === 'AVAILABLE' &&
-        (restLat != null && restLng != null && geoStatus !== 'ok' ? (
+        (!adminPreview && restLat != null && restLng != null && geoStatus !== 'ok' ? (
           <section className="rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
               <MapPin className="h-7 w-7" />
@@ -934,17 +938,26 @@ export function TableOrderingView({
           </section>
         ) : (
           <>
-            {scanSecondsLeft !== null && (
-              <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
-                <span>Table #{tableNumber} Active Scan (2m idle limit)</span>
-                <span className="font-mono font-extrabold">
-                  Closes in {Math.floor(scanSecondsLeft / 60)}:
-                  {String(scanSecondsLeft % 60).padStart(2, '0')}
+            {adminPreview ? (
+              <div className="mb-3 flex items-center justify-between rounded-2xl border border-stone-300 bg-stone-100 px-4 py-2 text-xs font-bold text-stone-800">
+                <span>Admin Menu Preview (View Only)</span>
+                <span className="rounded-full bg-stone-900 px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                  Cart Disabled
                 </span>
               </div>
+            ) : (
+              scanSecondsLeft !== null && (
+                <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
+                  <span>Table #{tableNumber} Active Scan (2m idle limit)</span>
+                  <span className="font-mono font-extrabold">
+                    Closes in {Math.floor(scanSecondsLeft / 60)}:
+                    {String(scanSecondsLeft % 60).padStart(2, '0')}
+                  </span>
+                </div>
+              )
             )}
 
-          {hasSavedReceipt && (
+          {!adminPreview && hasSavedReceipt && (
             <button
               onClick={() => void handleOpenSavedReceipt()}
               className="mb-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-extrabold text-emerald-800 shadow-sm transition hover:bg-emerald-100"
@@ -1075,6 +1088,10 @@ export function TableOrderingView({
                             <span className="rounded-lg bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-500">
                               Out of stock
                             </span>
+                          ) : adminPreview ? (
+                            <span className="rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+                              Available
+                            </span>
                           ) : qty === 0 ? (
                             <button
                               onClick={() => updateQty(item.id, 1)}
@@ -1114,7 +1131,7 @@ export function TableOrderingView({
           )}
 
           {/* Floating Cart Footer */}
-          {cartSummary.count > 0 && (
+          {!adminPreview && cartSummary.count > 0 && (
             <div className="fixed inset-x-0 bottom-4 z-30 mx-auto max-w-2xl px-4">
               <button
                 onClick={() => setCheckoutOpen(true)}

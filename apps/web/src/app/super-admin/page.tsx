@@ -410,7 +410,7 @@ export default function SuperAdminPage() {
             <div>
               <span className="text-stone-500">Fresh Customer Website:</span>{' '}
               <Link
-                href={createdInfo.websitePath}
+                href={`${createdInfo.websitePath}?preview=admin`}
                 className="font-bold text-emerald-700 underline"
               >
                 {createdInfo.websitePath}
@@ -746,10 +746,10 @@ export default function SuperAdminPage() {
                     <Printer className="h-3 w-3" /> QRs
                   </a>
                   <Link
-                    href={`/r/${r.slug}/t/1`}
+                    href={`/r/${r.slug}/t/1?preview=admin`}
                     className="rounded-lg bg-stone-900 px-2.5 py-1.5 text-xs font-bold text-white"
                   >
-                    Visit
+                    View Menu
                   </Link>
                   <button
                     type="button"
