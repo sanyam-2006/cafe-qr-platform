@@ -408,32 +408,45 @@ export function TableOrderingView({
 
     setGeoStatus('checking');
     setGeoErrorMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setGeoCoords({ lat, lng });
-        const dist = calculateDistanceMeters(restLat, restLng, lat, lng);
-        setGeoDistanceMeters(Math.round(dist));
-        if (dist > restRadius) {
-          if (wasInsideGeofenceRef.current) {
-            closeForGeofenceExit(dist);
-          } else {
-            setGeoStatus('out_of_range');
-            setGeoErrorMsg(
-              `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
-            );
-          }
+    const applyPos = (pos: GeolocationPosition) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      setGeoCoords({ lat, lng });
+      const dist = calculateDistanceMeters(restLat, restLng, lat, lng);
+      setGeoDistanceMeters(Math.round(dist));
+      if (dist > restRadius) {
+        if (wasInsideGeofenceRef.current) {
+          closeForGeofenceExit(dist);
         } else {
-          wasInsideGeofenceRef.current = true;
-          setGeoStatus('ok');
+          setGeoStatus('out_of_range');
+          setGeoErrorMsg(
+            `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
+          );
         }
-      },
-      () => {
-        setGeoStatus('denied');
-        setGeoErrorMsg(
-          `Please allow Location permission so we can verify you are inside ${restNameForGeo} (within ${restRadius}m).`,
-        );
+      } else {
+        wasInsideGeofenceRef.current = true;
+        setGeoStatus('ok');
+      }
+    };
+    const applyError = () => {
+      setGeoStatus('denied');
+      setGeoErrorMsg(
+        `Please allow Location permission so we can verify you are inside ${restNameForGeo} (within ${restRadius}m).`,
+      );
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      applyPos,
+      (err) => {
+        if (err.code === 1) {
+          applyError();
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(applyPos, applyError, {
+          enableHighAccuracy: false,
+          timeout: 15000,
+          maximumAge: 30000,
+        });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 },
     );

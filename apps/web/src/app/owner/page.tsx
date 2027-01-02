@@ -184,9 +184,9 @@ export default function OwnerPortalPage() {
 
   // 30m Location Geofence security settings
   const [locationOpen, setLocationOpen] = useState(false);
-  const [latInput, setLatInput] = useState('');
-  const [lngInput, setLngInput] = useState('');
-  const [radiusInput, setRadiusInput] = useState('30');
+  const [locationDetecting, setLocationDetecting] = useState(false);
+  const [detectedAddress, setDetectedAddress] = useState<string | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const [locationSavedMsg, setLocationSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -334,34 +334,6 @@ export default function OwnerPortalPage() {
       socket.disconnect();
     };
   }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
-
-  // Automatic real-time GPS detection while the Location Lock modal is open
-  useEffect(() => {
-    if (!locationOpen || typeof window === 'undefined') return;
-    if (!navigator.geolocation) {
-      setLocationSavedMsg('GPS is not supported on this browser.');
-      return;
-    }
-    setLocationSavedMsg('Detecting live GPS coordinates automatically...');
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setLatInput(pos.coords.latitude.toFixed(6));
-        setLngInput(pos.coords.longitude.toFixed(6));
-        setLocationSavedMsg(
-          `Live GPS synced (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock to apply.`,
-        );
-      },
-      () => {
-        setLocationSavedMsg(
-          'Location permission blocked. Allow browser GPS or enter coordinates manually.',
-        );
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
-    );
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [locationOpen]);
 
   const filteredOrders = useMemo(() => {
     const filtered = orders.filter((o) => {
@@ -681,13 +653,8 @@ export default function OwnerPortalPage() {
           <button
             type="button"
             onClick={() => {
-              setLatInput(
-                restaurant.latitude != null ? String(restaurant.latitude) : '',
-              );
-              setLngInput(
-                restaurant.longitude != null ? String(restaurant.longitude) : '',
-              );
-              setRadiusInput(String(restaurant.geofenceRadiusMeters ?? 30));
+              setDetectedAddress(null);
+              setLocationError(null);
               setLocationSavedMsg(null);
               setLocationOpen(true);
             }}
@@ -914,113 +881,146 @@ export default function OwnerPortalPage() {
               </button>
             </div>
             <p className="mt-1 text-xs text-stone-500">
-              When pinned, customers can only order within this radius (default{' '}
-              <strong>30 meters</strong>) of your café.
+              Tap the location symbol next to <strong>Your Location</strong> to pin this café automatically via GPS (30m protection radius — customers do not need to enter anything).
             </p>
             <div className="mt-4 space-y-3">
-              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
-                <span className="flex items-center gap-1.5">
-                  <MapPin className="h-4 w-4 text-emerald-700" />
-                  Real-Time Auto GPS Active
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!navigator.geolocation) {
-                      setLocationSavedMsg('GPS is not supported on this browser.');
-                      return;
-                    }
-                    setLocationSavedMsg('Refreshing live GPS position...');
-                    navigator.geolocation.getCurrentPosition(
-                      (pos) => {
-                        setLatInput(pos.coords.latitude.toFixed(6));
-                        setLngInput(pos.coords.longitude.toFixed(6));
-                        setLocationSavedMsg(
-                          `Live GPS synced (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock to apply.`,
-                        );
-                      },
-                      () => {
-                        setLocationSavedMsg(
-                          'Location permission denied. Allow GPS or enter coordinates manually.',
-                        );
-                      },
-                      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
-                    );
-                  }}
-                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 shadow-sm ring-1 ring-emerald-200"
-                >
-                  Re-Detect Now
-                </button>
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-stone-700">
+                  Your Location
+                </label>
+                <div className="flex items-center gap-2 rounded-2xl border border-stone-300 bg-stone-50 p-2 pl-3.5">
+                  <div className="min-w-0 flex-1">
+                    {locationDetecting ? (
+                      <p className="text-xs font-bold text-amber-700">
+                        Detecting device GPS location...
+                      </p>
+                    ) : restaurant.latitude != null && restaurant.longitude != null ? (
+                      <div>
+                        <p className="truncate text-xs font-extrabold text-emerald-800">
+                          {detectedAddress ||
+                            `Live GPS Pinned (${restaurant.latitude.toFixed(5)}, ${restaurant.longitude.toFixed(5)})`}
+                        </p>
+                        <p className="text-[11px] font-semibold text-stone-500">
+                          30m auto-protection ON •{' '}
+                          <a
+                            href={`https://www.google.com/maps?q=${restaurant.latitude},${restaurant.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline hover:text-stone-800"
+                          >
+                            View on Google Maps
+                          </a>
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-xs font-semibold text-stone-400">
+                        Tap location icon to detect café GPS →
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={locationDetecting}
+                    onClick={() => {
+                      if (!navigator.geolocation) {
+                        setLocationError('GPS is not supported on this browser.');
+                        return;
+                      }
+                      setLocationDetecting(true);
+                      setLocationError(null);
+                      setLocationSavedMsg(null);
+
+                      const handleSuccess = async (pos: GeolocationPosition) => {
+                        const lat = Number(pos.coords.latitude.toFixed(6));
+                        const lng = Number(pos.coords.longitude.toFixed(6));
+                        try {
+                          const res = await ownerWebApi.updateLocationSettings(token, {
+                            latitude: lat,
+                            longitude: lng,
+                            geofenceRadiusMeters: 30,
+                          });
+                          persistSession({ ...session, restaurant: res.restaurant });
+                          setLocationSavedMsg(
+                            `Live GPS saved (±${Math.round(pos.coords.accuracy)}m accuracy, 30m lock ON)!`,
+                          );
+                          try {
+                            const geoRes = await fetch(
+                              `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
+                            );
+                            if (geoRes.ok) {
+                              const geoData = (await geoRes.json()) as {
+                                display_name?: string;
+                              };
+                              if (geoData.display_name) {
+                                setDetectedAddress(geoData.display_name);
+                              }
+                            }
+                          } catch {
+                            // Coordinates are already saved even if reverse lookup is unavailable
+                          }
+                        } catch (err) {
+                          setLocationError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Could not save detected GPS location.',
+                          );
+                        } finally {
+                          setLocationDetecting(false);
+                        }
+                      };
+
+                      const handleFailure = (err: GeolocationPositionError) => {
+                        setLocationDetecting(false);
+                        if (err.code === 1) {
+                          setLocationError(
+                            'Browser blocked Location access. Click the site icon in your address bar → Allow Location (and enable Location in Windows/Phone Settings), then tap the pin icon again.',
+                          );
+                        } else {
+                          setLocationError(
+                            'Could not read device GPS signal right now. Please try tapping the pin icon again or open on your café phone.',
+                          );
+                        }
+                      };
+
+                      navigator.geolocation.getCurrentPosition(
+                        (pos) => void handleSuccess(pos),
+                        (err) => {
+                          if (err.code === 1) {
+                            handleFailure(err);
+                            return;
+                          }
+                          navigator.geolocation.getCurrentPosition(
+                            (pos) => void handleSuccess(pos),
+                            handleFailure,
+                            { enableHighAccuracy: false, timeout: 12000, maximumAge: 30000 },
+                          );
+                        },
+                        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+                      );
+                    }}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm transition hover:opacity-90 disabled:opacity-60"
+                    style={{ backgroundColor: restaurant.primaryColor }}
+                    title="Detect Your Location automatically via GPS"
+                    aria-label="Detect Your Location via GPS"
+                  >
+                    <MapPin className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
-                    Latitude
-                  </label>
-                  <input
-                    placeholder="e.g. 28.6139"
-                    value={latInput}
-                    onChange={(e) => setLatInput(e.target.value)}
-                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
-                    Longitude
-                  </label>
-                  <input
-                    placeholder="e.g. 77.2090"
-                    value={lngInput}
-                    onChange={(e) => setLngInput(e.target.value)}
-                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
-                    Radius (m)
-                  </label>
-                  <input
-                    type="number"
-                    min={10}
-                    max={500}
-                    value={radiusInput}
-                    onChange={(e) => setRadiusInput(e.target.value)}
-                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
-                  />
-                </div>
-              </div>
+              {locationError && (
+                <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700">
+                  {locationError}
+                </p>
+              )}
 
               {locationSavedMsg && (
-                <p className="text-xs font-bold text-emerald-700">
+                <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700">
                   {locationSavedMsg}
                 </p>
               )}
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const lat = Number(latInput.trim());
-                    const lng = Number(lngInput.trim());
-                    const rad = Math.min(500, Math.max(10, Number(radiusInput) || 30));
-                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !latInput.trim() || !lngInput.trim()) {
-                      setLocationSavedMsg('Please enter or capture valid Latitude & Longitude.');
-                      return;
-                    }
-                    const res = await ownerWebApi.updateLocationSettings(token, {
-                      latitude: lat,
-                      longitude: lng,
-                      geofenceRadiusMeters: rad,
-                    });
-                    persistSession({ ...session, restaurant: res.restaurant });
-                    setLocationSavedMsg(`Location Lock saved (${rad}m radius)!`);
-                  }}
-                  className="flex-1 rounded-xl py-2.5 text-xs font-extrabold text-white"
-                  style={{ backgroundColor: restaurant.primaryColor }}
-                >
-                  Save Location Lock
-                </button>
+              {restaurant.latitude != null && restaurant.longitude != null && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -1029,16 +1029,16 @@ export default function OwnerPortalPage() {
                       longitude: null,
                       geofenceRadiusMeters: 30,
                     });
-                    setLatInput('');
-                    setLngInput('');
+                    setDetectedAddress(null);
+                    setLocationError(null);
                     persistSession({ ...session, restaurant: res.restaurant });
-                    setLocationSavedMsg('Location Lock disabled.');
+                    setLocationSavedMsg('Location Lock turned off.');
                   }}
-                  className="rounded-xl border border-stone-300 px-3 py-2.5 text-xs font-bold text-stone-700"
+                  className="w-full rounded-xl border border-stone-300 py-2 text-xs font-bold text-stone-700 hover:bg-stone-50"
                 >
-                  Disable
+                  Turn Off Location Lock
                 </button>
-              </div>
+              )}
             </div>
           </div>
         </div>
