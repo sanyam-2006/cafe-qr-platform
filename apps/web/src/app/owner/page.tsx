@@ -26,6 +26,7 @@ import {
   FileSpreadsheet,
   Flame,
   LogOut,
+  MapPin,
   Monitor,
   Plus,
   Printer,
@@ -133,6 +134,13 @@ export default function OwnerPortalPage() {
   const [upiQrUrlInput, setUpiQrUrlInput] = useState('');
   const [upiQrPreviewSrc, setUpiQrPreviewSrc] = useState('');
   const [payoutSavedMsg, setPayoutSavedMsg] = useState<string | null>(null);
+
+  // 30m Location Geofence security settings
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [latInput, setLatInput] = useState('');
+  const [lngInput, setLngInput] = useState('');
+  const [radiusInput, setRadiusInput] = useState('30');
+  const [locationSavedMsg, setLocationSavedMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -527,6 +535,31 @@ export default function OwnerPortalPage() {
 
           <button
             type="button"
+            onClick={() => {
+              setLatInput(
+                restaurant.latitude != null ? String(restaurant.latitude) : '',
+              );
+              setLngInput(
+                restaurant.longitude != null ? String(restaurant.longitude) : '',
+              );
+              setRadiusInput(String(restaurant.geofenceRadiusMeters ?? 30));
+              setLocationSavedMsg(null);
+              setLocationOpen(true);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold ${
+              restaurant.latitude != null && restaurant.longitude != null
+                ? 'border-emerald-300 bg-emerald-500/20 text-white'
+                : 'border-white/30 text-white'
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" />
+            {restaurant.latitude != null && restaurant.longitude != null
+              ? `${restaurant.geofenceRadiusMeters ?? 30}m Lock ON`
+              : 'Location Lock'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => persistSession(null)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/30 px-3 py-1.5 text-xs font-bold"
           >
@@ -720,6 +753,146 @@ export default function OwnerPortalPage() {
       )}
 
       {/* Live Incoming Order Popup */}
+      {locationOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <strong className="text-base text-stone-900">
+                Café Location Lock (Fake-Order Protection)
+              </strong>
+              <button
+                type="button"
+                onClick={() => setLocationOpen(false)}
+                className="rounded-lg bg-stone-100 p-1.5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-stone-500">
+              When pinned, customers can only order within this radius (default{' '}
+              <strong>30 meters</strong>) of your café.
+            </p>
+            <div className="mt-4 space-y-3">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!navigator.geolocation) {
+                    setLocationSavedMsg('GPS is not supported on this browser.');
+                    return;
+                  }
+                  setLocationSavedMsg('Reading your exact café GPS coordinates...');
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      setLatInput(pos.coords.latitude.toFixed(6));
+                      setLngInput(pos.coords.longitude.toFixed(6));
+                      setLocationSavedMsg(
+                        `Pinned current GPS (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock below.`,
+                      );
+                    },
+                    () => {
+                      setLocationSavedMsg(
+                        'Location permission denied. Allow GPS or enter coordinates manually.',
+                      );
+                    },
+                    { enableHighAccuracy: true, timeout: 10000 },
+                  );
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-extrabold text-amber-950"
+              >
+                <MapPin className="h-4 w-4" /> Use Current Café Location (GPS)
+              </button>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
+                    Latitude
+                  </label>
+                  <input
+                    placeholder="e.g. 28.6139"
+                    value={latInput}
+                    onChange={(e) => setLatInput(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
+                    Longitude
+                  </label>
+                  <input
+                    placeholder="e.g. 77.2090"
+                    value={lngInput}
+                    onChange={(e) => setLngInput(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-600">
+                    Radius (m)
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={500}
+                    value={radiusInput}
+                    onChange={(e) => setRadiusInput(e.target.value)}
+                    className="w-full rounded-xl border border-stone-300 px-2.5 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              {locationSavedMsg && (
+                <p className="text-xs font-bold text-emerald-700">
+                  {locationSavedMsg}
+                </p>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const lat = Number(latInput.trim());
+                    const lng = Number(lngInput.trim());
+                    const rad = Math.min(500, Math.max(10, Number(radiusInput) || 30));
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !latInput.trim() || !lngInput.trim()) {
+                      setLocationSavedMsg('Please enter or capture valid Latitude & Longitude.');
+                      return;
+                    }
+                    const res = await ownerWebApi.updateLocationSettings(token, {
+                      latitude: lat,
+                      longitude: lng,
+                      geofenceRadiusMeters: rad,
+                    });
+                    persistSession({ ...session, restaurant: res.restaurant });
+                    setLocationSavedMsg(`Location Lock saved (${rad}m radius)!`);
+                  }}
+                  className="flex-1 rounded-xl py-2.5 text-xs font-extrabold text-white"
+                  style={{ backgroundColor: restaurant.primaryColor }}
+                >
+                  Save Location Lock
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await ownerWebApi.updateLocationSettings(token, {
+                      latitude: null,
+                      longitude: null,
+                      geofenceRadiusMeters: 30,
+                    });
+                    setLatInput('');
+                    setLngInput('');
+                    persistSession({ ...session, restaurant: res.restaurant });
+                    setLocationSavedMsg('Location Lock disabled.');
+                  }}
+                  className="rounded-xl border border-stone-300 px-3 py-2.5 text-xs font-bold text-stone-700"
+                >
+                  Disable
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {popupOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">

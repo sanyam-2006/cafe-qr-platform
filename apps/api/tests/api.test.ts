@@ -464,10 +464,35 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(feedbackRes.status, 200);
     const feedbackJson = (await feedbackRes.json()) as {
       closed: boolean;
-      order: { feedbackRating: number };
+      closeAfterSeconds: number;
+      order: { feedbackRating: number; feedbackSubmittedAt: string | null };
     };
-    assert.equal(feedbackJson.closed, true);
+    assert.equal(feedbackJson.closed, false);
+    assert.equal(feedbackJson.closeAfterSeconds, 60);
     assert.equal(feedbackJson.order.feedbackRating, 5);
+    assert.ok(feedbackJson.order.feedbackSubmittedAt);
+
+    // Still active during 1-minute Thank-You window
+    const duringThankYou = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+      { headers: { 'x-table-session': onlineJson.sessionToken } },
+    );
+    const duringThankYouJson = (await duringThankYou.json()) as { state: string };
+    assert.equal(duringThankYouJson.state, 'ACTIVE_SESSION');
+
+    // Closing after the 1-minute Thank-You countdown switches /scan to CLOSED
+    const closeAfterThankYou = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${onlineJson.order.id}/feedback/close`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-table-session': onlineJson.sessionToken,
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    assert.equal(closeAfterThankYou.status, 200);
 
     const scanAfterFeedback = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
@@ -512,6 +537,84 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     await prisma.diningTable.updateMany({
       where: { activeOrderId: onlineJson.order.id },
       data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
+    });
+
+    // 6d3. 30m Geofence security check blocks outside orders and allows inside orders
+    const setLocRes = await fetch(`${baseUrl}/api/owner/location-settings`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        latitude: 28.6139,
+        longitude: 77.209,
+        geofenceRadiusMeters: 30,
+      }),
+    });
+    assert.equal(setLocRes.status, 200);
+
+    const scanGeo = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+    );
+    const scanGeoJson = (await scanGeo.json()) as { scanToken: string };
+
+    // Missing location -> 403 LOCATION_REQUIRED
+    const noLocOrder = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scanGeoJson.scanToken,
+        },
+        body: JSON.stringify({
+          customerName: 'Far Guest',
+          customerMobile: '9998887776',
+          adultsCount: 1,
+          childrenCount: 0,
+          paymentSource: 'CASH',
+          items: [{ menuItemId, quantity: 1 }],
+        }),
+      },
+    );
+    assert.equal(noLocOrder.status, 403);
+
+    // ~200m away -> 403 OUT_OF_RANGE
+    const farOrder = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scanGeoJson.scanToken,
+        },
+        body: JSON.stringify({
+          customerName: 'Far Guest',
+          customerMobile: '9998887776',
+          adultsCount: 1,
+          childrenCount: 0,
+          paymentSource: 'CASH',
+          customerLat: 28.6159,
+          customerLng: 77.209,
+          items: [{ menuItemId, quantity: 1 }],
+        }),
+      },
+    );
+    assert.equal(farOrder.status, 403);
+
+    // Clear location lock after test
+    await fetch(`${baseUrl}/api/owner/location-settings`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        latitude: null,
+        longitude: null,
+        geofenceRadiusMeters: 30,
+      }),
     });
 
     // 6e. Owner can update UPI ID & custom UPI QR details

@@ -201,6 +201,19 @@ export const ownerWebApi = {
       token,
       { method: 'PATCH', body: JSON.stringify(payload) },
     ),
+  updateLocationSettings: (
+    token: string,
+    payload: {
+      latitude: number | null;
+      longitude: number | null;
+      geofenceRadiusMeters?: number;
+    },
+  ) =>
+    authedFetch<{ restaurant: RestaurantBranding }>(
+      '/api/owner/location-settings',
+      token,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+    ),
   getExcelExportUrl: (
     token: string,
     period: AnalyticsPeriod,

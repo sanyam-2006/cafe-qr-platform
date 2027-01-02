@@ -891,3 +891,28 @@ ownerRouter.patch('/payout-settings', async (req: AuthedRequest, res) => {
 
   res.json({ restaurant: toRestaurantBranding(updated, true) });
 });
+
+const locationSchema = z.object({
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
+  geofenceRadiusMeters: z.number().int().min(10).max(500).default(30),
+});
+
+ownerRouter.patch('/location-settings', async (req: AuthedRequest, res) => {
+  const parsed = locationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid location geofence settings' });
+    return;
+  }
+
+  const updated = await prisma.restaurant.update({
+    where: { id: req.owner!.restaurantId },
+    data: {
+      latitude: parsed.data.latitude,
+      longitude: parsed.data.longitude,
+      geofenceRadiusMeters: parsed.data.geofenceRadiusMeters,
+    },
+  });
+
+  res.json({ restaurant: toRestaurantBranding(updated, true) });
+});

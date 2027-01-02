@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Copy,
   FileSpreadsheet,
+  MapPin,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -228,6 +229,73 @@ export default function SuperAdminPage() {
       setDashSummary(null);
     }
     await loadRestaurants();
+  }
+
+  async function handlePinLocationHere(r: AdminRestaurant) {
+    if (r.latitude != null && r.longitude != null) {
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(
+          `"${r.name}" already has a ${r.geofenceRadiusMeters ?? 30}m location lock. Clear location lock?`,
+        )
+      ) {
+        return;
+      }
+      const res = await fetch(
+        `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(r.id)}/location`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-super-admin-key': adminKey,
+          },
+          body: JSON.stringify({
+            latitude: null,
+            longitude: null,
+            geofenceRadiusMeters: 30,
+          }),
+        },
+      );
+      if (!res.ok) {
+        setError('Failed to clear restaurant location');
+        return;
+      }
+      await loadRestaurants();
+      return;
+    }
+
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      setError('GPS geolocation is unavailable in this browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const res = await fetch(
+          `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(r.id)}/location`,
+          {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-super-admin-key': adminKey,
+            },
+            body: JSON.stringify({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              geofenceRadiusMeters: 30,
+            }),
+          },
+        );
+        if (!res.ok) {
+          setError('Failed to save 30m restaurant location');
+          return;
+        }
+        await loadRestaurants();
+      },
+      () => {
+        setError('Location permission denied. Allow GPS to pin 30m lock.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
   }
 
   async function handleDownloadExcel(
@@ -640,6 +708,21 @@ export default function SuperAdminPage() {
                         <PauseCircle className="h-3.5 w-3.5" /> Pause
                       </>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePinLocationHere(r)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold ${
+                      r.latitude != null && r.longitude != null
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-900'
+                        : 'border border-stone-300 bg-white text-stone-700'
+                    }`}
+                    title="Pin or clear 30m GPS geofence lock"
+                  >
+                    <MapPin className="h-3 w-3" />
+                    {r.latitude != null && r.longitude != null
+                      ? `${r.geofenceRadiusMeters ?? 30}m Lock`
+                      : 'Set 30m GPS'}
                   </button>
                   <button
                     type="button"

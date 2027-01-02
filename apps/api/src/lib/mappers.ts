@@ -38,6 +38,9 @@ export function toRestaurantBranding(
     ownerUpiQrUrl: r.ownerUpiQrUrl,
     isPaused: r.isPaused,
     pausedAt: r.pausedAt ? r.pausedAt.toISOString() : null,
+    latitude: r.latitude ?? null,
+    longitude: r.longitude ?? null,
+    geofenceRadiusMeters: r.geofenceRadiusMeters ?? 30,
     ...(ratingMeta
       ? {
           averageRating: ratingMeta.averageRating,

@@ -27,6 +27,9 @@ model Restaurant {
   razorpayAccountId  String?
   isPaused           Boolean          @default(false)
   pausedAt           DateTime?
+  latitude             Float?
+  longitude            Float?
+  geofenceRadiusMeters Int              @default(30)
   createdAt         DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   owners         OwnerUser[]

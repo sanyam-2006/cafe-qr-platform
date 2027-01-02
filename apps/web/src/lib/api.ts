@@ -108,6 +108,7 @@ export async function createRazorpayUpiOrder(
   tableNumber: number,
   items: Array<{ menuItemId: string; quantity: number }>,
   scanToken?: string | null,
+  coords?: { lat: number; lng: number } | null,
 ): Promise<RazorpayInitResponse> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (scanToken) headers['x-scan-token'] = scanToken;
@@ -116,7 +117,11 @@ export async function createRazorpayUpiOrder(
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ items, scanToken: scanToken ?? undefined }),
+      body: JSON.stringify({
+        items,
+        scanToken: scanToken ?? undefined,
+        ...(coords ? { customerLat: coords.lat, customerLng: coords.lng } : {}),
+      }),
     },
   );
   if (!res.ok) {
@@ -142,6 +147,7 @@ export async function placeCustomerOrder(
     items: Array<{ menuItemId: string; quantity: number }>;
   },
   scanToken?: string | null,
+  coords?: { lat: number; lng: number } | null,
 ): Promise<{ sessionToken: string; order: OrderDTO }> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (scanToken) headers['x-scan-token'] = scanToken;
@@ -150,7 +156,11 @@ export async function placeCustomerOrder(
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ ...payload, scanToken: scanToken ?? undefined }),
+      body: JSON.stringify({
+        ...payload,
+        scanToken: scanToken ?? undefined,
+        ...(coords ? { customerLat: coords.lat, customerLng: coords.lng } : {}),
+      }),
     },
   );
   if (!res.ok) {
@@ -158,6 +168,30 @@ export async function placeCustomerOrder(
     throw new Error(body.error || 'Could not place order');
   }
   return (await res.json()) as { sessionToken: string; order: OrderDTO };
+}
+
+export async function pingScanActivity(
+  slug: string,
+  tableNumber: number,
+  scanToken: string,
+): Promise<{ scanExpiresAt: string } | null> {
+  try {
+    const res = await fetch(
+      `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan/activity`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scanToken,
+        },
+        body: JSON.stringify({ scanToken }),
+      },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as { scanExpiresAt: string };
+  } catch {
+    return null;
+  }
 }
 
 export async function closeTableScanSession(

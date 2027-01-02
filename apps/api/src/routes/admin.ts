@@ -79,6 +79,9 @@ const createRestaurantSchema = z.object({
   ownerPassword: z.string().min(6),
   ownerUpiId: z.string().trim().max(80).optional(),
   ownerUpiQrUrl: z.string().trim().max(500_000).optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  geofenceRadiusMeters: z.number().int().min(10).max(500).default(30),
 });
 
 async function generateUniqueRestaurantCode(): Promise<string> {
@@ -140,6 +143,9 @@ adminRouter.post('/restaurants', async (req, res) => {
         logoText: logoText || 'CF',
         ownerUpiId: parsed.data.ownerUpiId || null,
         ownerUpiQrUrl: parsed.data.ownerUpiQrUrl || null,
+        latitude: parsed.data.latitude ?? null,
+        longitude: parsed.data.longitude ?? null,
+        geofenceRadiusMeters: parsed.data.geofenceRadiusMeters,
       },
     });
 
@@ -493,4 +499,33 @@ adminRouter.get('/export/excel', async (req, res) => {
     `attachment; filename="admin-all-restaurants-${period}-report.xlsx"`,
   );
   res.send(buffer);
+});
+
+adminRouter.patch('/restaurants/:restaurantId/location', async (req, res) => {
+  const restaurantId = String(req.params.restaurantId);
+  const parsed = z
+    .object({
+      latitude: z.number().min(-90).max(90).nullable(),
+      longitude: z.number().min(-180).max(180).nullable(),
+      geofenceRadiusMeters: z.number().int().min(10).max(500).default(30),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid location payload' });
+    return;
+  }
+  const existing = await prisma.restaurant.findUnique({ where: { id: restaurantId } });
+  if (!existing) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+  const updated = await prisma.restaurant.update({
+    where: { id: restaurantId },
+    data: {
+      latitude: parsed.data.latitude,
+      longitude: parsed.data.longitude,
+      geofenceRadiusMeters: parsed.data.geofenceRadiusMeters,
+    },
+  });
+  res.json({ restaurant: toRestaurantBranding(updated) });
 });

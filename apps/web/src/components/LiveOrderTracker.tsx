@@ -66,17 +66,63 @@ export function LiveOrderTracker({
   const [feedbackSecondsLeft, setFeedbackSecondsLeft] = useState(60);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [submittedSnapshot, setSubmittedSnapshot] = useState<{
+    rating: number;
+    comment: string | null;
+    submittedAt: string;
+  } | null>(null);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
+  const effectiveSubmittedAt =
+    order.feedbackSubmittedAt || submittedSnapshot?.submittedAt || null;
+  const effectiveRating =
+    order.feedbackRating ?? submittedSnapshot?.rating ?? null;
+  const effectiveComment =
+    order.feedbackComment ?? submittedSnapshot?.comment ?? null;
+
+  const isThankYouActive =
+    Boolean(effectiveSubmittedAt) && !order.feedbackClosedAt;
+  const thankYouSecondsLeft = effectiveSubmittedAt
+    ? Math.max(
+        0,
+        Math.ceil(
+          (new Date(effectiveSubmittedAt).getTime() + 60_000 - nowMs) / 1000,
+        ),
+      )
+    : 60;
+
   const shouldShowFeedback =
     (order.orderStatus === 'READY' || order.orderStatus === 'COMPLETED') &&
     (order.paymentSource === 'CASH' || order.paymentStatus === 'PAID') &&
-    !order.feedbackSubmittedAt &&
+    !effectiveSubmittedAt &&
     !order.feedbackClosedAt;
+
+  // Auto-close after 1 minute when thank-you message is displayed after submitting feedback
+  useEffect(() => {
+    if (!isThankYouActive || !effectiveSubmittedAt) return;
+    if (thankYouSecondsLeft > 0) return;
+
+    if (sessionToken) {
+      void closeFeedbackSession(slug, order.id, sessionToken);
+    }
+    onSessionClosed(
+      'FEEDBACK_SUBMITTED',
+      `Thank you for your response on ${restaurant.name}, visit again...`,
+    );
+  }, [
+    isThankYouActive,
+    effectiveSubmittedAt,
+    thankYouSecondsLeft,
+    sessionToken,
+    slug,
+    order.id,
+    restaurant.name,
+    onSessionClosed,
+  ]);
 
   // Auto-close after 1 minute ONLY if no activity has been created on the feedback page
   useEffect(() => {
@@ -118,14 +164,15 @@ export function LiveOrderTracker({
     setFeedbackError(null);
     setSubmittingFeedback(true);
     try {
-      await submitOrderFeedback(slug, order.id, sessionToken, {
+      const res = await submitOrderFeedback(slug, order.id, sessionToken, {
         rating,
         comment: comment.trim() || undefined,
       });
-      onSessionClosed(
-        'FEEDBACK_SUBMITTED',
-        `Thank you for rating ${restaurant.name} ${rating}/5 stars! This session is now closed.`,
-      );
+      setSubmittedSnapshot({
+        rating: res.order.feedbackRating ?? rating,
+        comment: res.order.feedbackComment ?? (comment.trim() || null),
+        submittedAt: res.order.feedbackSubmittedAt ?? new Date().toISOString(),
+      });
     } catch (err) {
       setFeedbackError(
         err instanceof Error ? err.message : 'Unable to submit feedback',
@@ -435,6 +482,78 @@ export function LiveOrderTracker({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {isThankYouActive && !receiptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-8 w-8" />
+            </div>
+            <p className="mt-3 text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+              Feedback Received
+            </p>
+            <h3 className="mt-2 text-xl font-extrabold leading-snug text-stone-900">
+              Thank you for your response on {restaurant.name}, visit again...
+            </h3>
+
+            {effectiveRating != null && (
+              <div className="mt-4 inline-flex items-center gap-1 rounded-full bg-amber-50 px-4 py-1.5">
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <Star
+                    key={s}
+                    className={`h-4 w-4 ${
+                      s <= effectiveRating
+                        ? 'fill-amber-400 text-amber-500'
+                        : 'text-stone-300'
+                    }`}
+                  />
+                ))}
+                <span className="ml-1.5 text-xs font-extrabold text-amber-900">
+                  {effectiveRating}/5
+                </span>
+              </div>
+            )}
+
+            {effectiveComment && (
+              <p className="mt-3 rounded-2xl bg-stone-50 px-4 py-2.5 text-xs italic text-stone-600">
+                &ldquo;{effectiveComment}&rdquo;
+              </p>
+            )}
+
+            <p className="mt-4 rounded-xl bg-amber-50 px-3 py-2 font-mono text-xs font-bold text-amber-900">
+              Closing automatically in {thankYouSecondsLeft}s...
+            </p>
+
+            <div className="mt-4 flex gap-2">
+              {order.paymentStatus === 'PAID' && (
+                <button
+                  type="button"
+                  onClick={() => setReceiptOpen(true)}
+                  className="flex-1 rounded-2xl border border-stone-300 py-2.5 text-xs font-bold text-stone-800"
+                >
+                  View Receipt
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (sessionToken) {
+                    void closeFeedbackSession(slug, order.id, sessionToken);
+                  }
+                  onSessionClosed(
+                    'FEEDBACK_SUBMITTED',
+                    `Thank you for your response on ${restaurant.name}, visit again...`,
+                  );
+                }}
+                className="flex-1 rounded-2xl py-2.5 text-xs font-extrabold text-white"
+                style={{ backgroundColor: restaurant.primaryColor }}
+              >
+                Close Now
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

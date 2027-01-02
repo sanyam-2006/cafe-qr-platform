@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
+import { calculateDistanceMeters } from '@cafe-qr/shared';
 import { prisma } from '../lib/prisma';
 import {
   toDiningTableDTO,
@@ -24,7 +25,59 @@ import {
 } from '../realtime/socket';
 
 export const publicRouter = Router();
-const SCAN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes per QR scan
+const SCAN_WINDOW_MS = 2 * 60 * 1000; // 2 minutes inactivity limit per QR scan
+const SCAN_MAX_WINDOW_MS = 10 * 60 * 1000; // 10 minutes max active menu session
+
+function checkCustomerGeofence(
+  restaurant: {
+    name: string;
+    latitude: number | null;
+    longitude: number | null;
+    geofenceRadiusMeters: number;
+  },
+  rawLat: unknown,
+  rawLng: unknown,
+):
+  | { ok: true }
+  | { ok: false; status: number; code: string; error: string; distanceMeters?: number } {
+  if (restaurant.latitude == null || restaurant.longitude == null) {
+    return { ok: true };
+  }
+  const lat = typeof rawLat === 'number' ? rawLat : Number(rawLat);
+  const lng = typeof rawLng === 'number' ? rawLng : Number(rawLng);
+  const radius = restaurant.geofenceRadiusMeters || 30;
+  if (
+    rawLat === undefined ||
+    rawLat === null ||
+    rawLng === undefined ||
+    rawLng === null ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'LOCATION_REQUIRED',
+      error: `Location permission is required to verify you are within ${radius}m of ${restaurant.name}.`,
+    };
+  }
+  const distanceMeters = calculateDistanceMeters(
+    restaurant.latitude,
+    restaurant.longitude,
+    lat,
+    lng,
+  );
+  if (distanceMeters > radius) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'OUT_OF_RANGE',
+      distanceMeters: Math.round(distanceMeters),
+      error: `You are ${Math.round(distanceMeters)}m away from ${restaurant.name}. Ordering is only allowed within ${radius}m.`,
+    };
+  }
+  return { ok: true };
+}
 
 const orderItemsInputSchema = z
   .array(
@@ -152,7 +205,16 @@ publicRouter.get(
           include: { items: true },
         });
         if (activeOrder) {
-          if (activeOrder.feedbackSubmittedAt || activeOrder.feedbackClosedAt) {
+          const submittedExpired =
+            activeOrder.feedbackSubmittedAt != null &&
+            Date.now() - activeOrder.feedbackSubmittedAt.getTime() >= 60_000;
+          if (submittedExpired && !activeOrder.feedbackClosedAt) {
+            await prisma.order.update({
+              where: { id: activeOrder.id },
+              data: { feedbackClosedAt: new Date() },
+            });
+          }
+          if (activeOrder.feedbackClosedAt || submittedExpired) {
             res.json({
               state: 'CLOSED',
               restaurant: toRestaurantBranding(restaurant),
@@ -160,7 +222,7 @@ publicRouter.get(
                 ? 'FEEDBACK_SUBMITTED'
                 : 'FEEDBACK_TIMEOUT',
               message: activeOrder.feedbackSubmittedAt
-                ? 'Thank you for your feedback! Your session has been closed.'
+                ? `Thank you for your response on ${restaurant.name}, visit again... Your session has closed.`
                 : 'Feedback page closed after 1 minute of inactivity. Please scan the table QR at the café to start a new order.',
             });
             return;
@@ -209,7 +271,7 @@ publicRouter.get(
           restaurant: toRestaurantBranding(restaurant),
           reason: 'SCAN_EXPIRED',
           message:
-            'Your 10-minute QR scan window has ended without placing an order. Please scan the table QR code at the café again.',
+            'Your QR session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
         });
         return;
       }
@@ -395,8 +457,22 @@ publicRouter.post(
       }
       res.status(410).json({
         error:
-          'Your 10-minute QR scan session has expired. Please scan the table QR code at the café again.',
+          'Your QR scan session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
         code: 'SCAN_EXPIRED',
+      });
+      return;
+    }
+
+    const geoCheck = checkCustomerGeofence(
+      restaurant,
+      req.body?.customerLat ?? req.header('x-customer-lat'),
+      req.body?.customerLng ?? req.header('x-customer-lng'),
+    );
+    if (!geoCheck.ok) {
+      res.status(geoCheck.status).json({
+        error: geoCheck.error,
+        code: geoCheck.code,
+        distanceMeters: geoCheck.distanceMeters,
       });
       return;
     }
@@ -502,8 +578,22 @@ publicRouter.post(
       }
       res.status(410).json({
         error:
-          'Your 10-minute QR scan session has expired. Please scan the table QR code at the café again.',
+          'Your QR scan session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
         code: 'SCAN_EXPIRED',
+      });
+      return;
+    }
+
+    const geoCheck = checkCustomerGeofence(
+      restaurant,
+      req.body?.customerLat ?? req.header('x-customer-lat'),
+      req.body?.customerLng ?? req.header('x-customer-lng'),
+    );
+    if (!geoCheck.ok) {
+      res.status(geoCheck.status).json({
+        error: geoCheck.error,
+        code: geoCheck.code,
+        distanceMeters: geoCheck.distanceMeters,
       });
       return;
     }
@@ -743,6 +833,46 @@ publicRouter.get(
 );
 
 publicRouter.post(
+  '/restaurants/:slug/tables/:tableNumber/scan/activity',
+  async (req, res) => {
+    const scanToken =
+      req.header('x-scan-token') ||
+      (typeof req.body?.scanToken === 'string' ? req.body.scanToken : undefined);
+    if (!scanToken) {
+      res.status(400).json({ error: 'Missing scanToken' });
+      return;
+    }
+
+    const scanSession = await prisma.tableScanSession.findUnique({
+      where: { token: scanToken },
+      include: { restaurant: true },
+    });
+    const now = new Date();
+    if (
+      !scanSession ||
+      scanSession.restaurant.slug !== req.params.slug ||
+      scanSession.closedAt !== null ||
+      scanSession.expiresAt <= now
+    ) {
+      res.status(410).json({ error: 'Scan session expired', code: 'SCAN_EXPIRED' });
+      return;
+    }
+
+    const maxAllowedExpiry = new Date(
+      scanSession.createdAt.getTime() + SCAN_MAX_WINDOW_MS,
+    );
+    const nextExpiry = new Date(
+      Math.min(maxAllowedExpiry.getTime(), now.getTime() + SCAN_WINDOW_MS),
+    );
+    const updated = await prisma.tableScanSession.update({
+      where: { id: scanSession.id },
+      data: { expiresAt: nextExpiry },
+    });
+    res.json({ scanExpiresAt: updated.expiresAt.toISOString() });
+  },
+);
+
+publicRouter.post(
   '/restaurants/:slug/tables/:tableNumber/scan/close',
   async (req, res) => {
     const scanToken =
@@ -809,14 +939,13 @@ publicRouter.post(
         feedbackRating: parsed.data.rating,
         feedbackComment: parsed.data.comment || null,
         feedbackSubmittedAt: order.feedbackSubmittedAt ?? now,
-        feedbackClosedAt: order.feedbackClosedAt ?? now,
       },
       include: { items: true },
     });
 
     const orderDTO = toOrderDTO(updated, restaurant.name);
     emitOrderUpdated(orderDTO);
-    res.json({ closed: true, order: orderDTO });
+    res.json({ closed: false, closeAfterSeconds: 60, order: orderDTO });
   },
 );
 

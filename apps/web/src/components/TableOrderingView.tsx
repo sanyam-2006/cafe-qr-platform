@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  calculateDistanceMeters,
   formatCurrency,
   SOCKET_EVENTS,
   type CustomerStreakDTO,
@@ -15,6 +16,7 @@ import {
   CreditCard,
   Flame,
   Lock,
+  MapPin,
   Minus,
   Plus,
   ReceiptText,
@@ -34,6 +36,7 @@ import {
   getScanStorageKey,
   getSessionCookieName,
   getSessionStorageKey,
+  pingScanActivity,
   placeCustomerOrder,
   scanTableQr,
   type RazorpayInitResponse,
@@ -188,6 +191,17 @@ export function TableOrderingView({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [scanSecondsLeft, setScanSecondsLeft] = useState<number | null>(null);
+  const lastActivityPingRef = useRef<number>(0);
+
+  // 30m geofence location check state (active only when restaurant lat/lng is pinned)
+  const [geoStatus, setGeoStatus] = useState<
+    'idle' | 'checking' | 'ok' | 'denied' | 'out_of_range'
+  >('idle');
+  const [geoCoords, setGeoCoords] = useState<{ lat: number; lng: number } | null>(
+    null,
+  );
+  const [geoDistanceMeters, setGeoDistanceMeters] = useState<number | null>(null);
+  const [geoErrorMsg, setGeoErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -266,7 +280,7 @@ export function TableOrderingView({
     [slug, tableNumber],
   );
 
-  // Enforce 10-minute auto-close on QR scan window if no order is placed
+  // Enforce 2-minute inactivity auto-close on QR scan window if customer stops interacting
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!scanState || scanState.state !== 'AVAILABLE') {
@@ -302,7 +316,7 @@ export function TableOrderingView({
           restaurant: scanState.restaurant,
           reason: 'SCAN_EXPIRED',
           message:
-            'Your 10-minute QR scan limit expired without placing an order. Please scan the table QR code at the café again.',
+            'Your QR session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
         });
         try {
           window.close();
@@ -322,6 +336,97 @@ export function TableOrderingView({
     }, 1000);
     return () => clearInterval(id);
   }, [scanState, slug, tableNumber]);
+
+  // Reset the 2-minute inactivity window when the customer actively uses the menu
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!scanState || scanState.state !== 'AVAILABLE') return;
+
+    const handleActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityPingRef.current < 15_000) return;
+      lastActivityPingRef.current = now;
+      void pingScanActivity(slug, tableNumber, scanState.scanToken).then((res) => {
+        if (!res?.scanExpiresAt) return;
+        try {
+          window.sessionStorage.setItem(
+            getScanStorageKey(slug, tableNumber),
+            JSON.stringify({
+              scanToken: scanState.scanToken,
+              scanExpiresAt: res.scanExpiresAt,
+              closed: false,
+            }),
+          );
+        } catch {
+          // ignore storage failure
+        }
+        setScanState((prev) =>
+          prev && prev.state === 'AVAILABLE' && prev.scanToken === scanState.scanToken
+            ? { ...prev, scanExpiresAt: res.scanExpiresAt }
+            : prev,
+        );
+      });
+    };
+
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+    };
+  }, [scanState, slug, tableNumber]);
+
+  const restLat = scanState?.restaurant.latitude ?? null;
+  const restLng = scanState?.restaurant.longitude ?? null;
+  const restRadius = scanState?.restaurant.geofenceRadiusMeters ?? 30;
+  const restNameForGeo = scanState?.restaurant.name ?? 'the café';
+
+  const verifyGeofence = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (restLat == null || restLng == null) {
+      setGeoStatus('ok');
+      return;
+    }
+    if (!navigator.geolocation) {
+      setGeoStatus('denied');
+      setGeoErrorMsg(
+        `GPS location is unavailable on this browser. Ordering requires verifying you are within ${restRadius}m of ${restNameForGeo}.`,
+      );
+      return;
+    }
+
+    setGeoStatus('checking');
+    setGeoErrorMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setGeoCoords({ lat, lng });
+        const dist = calculateDistanceMeters(restLat, restLng, lat, lng);
+        setGeoDistanceMeters(Math.round(dist));
+        if (dist > restRadius) {
+          setGeoStatus('out_of_range');
+          setGeoErrorMsg(
+            `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
+          );
+        } else {
+          setGeoStatus('ok');
+        }
+      },
+      () => {
+        setGeoStatus('denied');
+        setGeoErrorMsg(
+          `Please allow Location permission so we can verify you are inside ${restNameForGeo} (within ${restRadius}m).`,
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 },
+    );
+  }, [restLat, restLng, restRadius, restNameForGeo]);
+
+  useEffect(() => {
+    if (!scanState || scanState.state !== 'AVAILABLE') return;
+    verifyGeofence();
+  }, [scanState?.state, verifyGeofence]);
 
   // When a customer switches to GPay/PhonePe on iOS/Android and returns, or waits for owner QR confirmation,
   // refresh state on focus/visibility and poll gently so they never stay stuck if OS paused WebSockets.
@@ -494,6 +599,7 @@ export function TableOrderingView({
         items: params.items,
       },
       activeScanToken,
+      geoCoords,
     );
 
     if (typeof window !== 'undefined') {
@@ -571,6 +677,7 @@ export function TableOrderingView({
         tableNumber,
         items,
         scanState.scanToken,
+        geoCoords,
       );
       if (rzp.mode === 'LIVE' && rzp.keyId) {
         const loaded = await loadRazorpayScript();
@@ -792,18 +899,50 @@ export function TableOrderingView({
         </section>
       )}
 
-      {/* State 3: AVAILABLE fresh menu & ordering */}
-      {scanState.state === 'AVAILABLE' && (
-        <>
-          {scanSecondsLeft !== null && (
-            <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
-              <span>Table #{tableNumber} Active Scan Window</span>
-              <span className="font-mono font-extrabold">
-                Closes in {Math.floor(scanSecondsLeft / 60)}:
-                {String(scanSecondsLeft % 60).padStart(2, '0')}
-              </span>
+      {/* State 3: AVAILABLE fresh menu & ordering (gated by 30m geofence if pinned) */}
+      {scanState.state === 'AVAILABLE' &&
+        (restLat != null && restLng != null && geoStatus !== 'ok' ? (
+          <section className="rounded-3xl border border-amber-200 bg-white p-8 text-center shadow-sm">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800">
+              <MapPin className="h-7 w-7" />
             </div>
-          )}
+            <h2 className="mt-4 text-xl font-extrabold text-stone-900">
+              {geoStatus === 'checking' || geoStatus === 'idle'
+                ? `Verifying Location Inside ${restaurant.name}...`
+                : geoStatus === 'out_of_range'
+                  ? `Outside ${restRadius}m Café Radius`
+                  : 'Location Access Required'}
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
+              {geoErrorMsg ||
+                `For table ordering security, we verify that you are within ${restRadius} meters of ${restaurant.name}.`}
+            </p>
+            {geoDistanceMeters != null && geoStatus === 'out_of_range' && (
+              <p className="mt-2 inline-block rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
+                Current distance: {geoDistanceMeters}m (Max allowed: {restRadius}m)
+              </p>
+            )}
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={verifyGeofence}
+                className="rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-extrabold text-white"
+              >
+                {geoStatus === 'checking' ? 'Checking GPS...' : 'Retry Location Check'}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <>
+            {scanSecondsLeft !== null && (
+              <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
+                <span>Table #{tableNumber} Active Scan (2m idle limit)</span>
+                <span className="font-mono font-extrabold">
+                  Closes in {Math.floor(scanSecondsLeft / 60)}:
+                  {String(scanSecondsLeft % 60).padStart(2, '0')}
+                </span>
+              </div>
+            )}
 
           {hasSavedReceipt && (
             <button
@@ -1373,8 +1512,8 @@ export function TableOrderingView({
               </div>
             </div>
           )}
-        </>
-      )}
+          </>
+        ))}
 
       {receiptData && (
         <OrderReceiptModal
