@@ -27,8 +27,11 @@ export function OrderReceiptModal({
   order,
   onClose,
 }: OrderReceiptModalProps) {
+  const isPaid = order.paymentStatus === 'PAID';
   const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
-  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString('en-IN', {
+  const billTime = new Date(
+    order.paidAt || order.createdAt || order.updatedAt,
+  ).toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -70,7 +73,7 @@ export function OrderReceiptModal({
       table { width: 100%; font-size: 12px; border-collapse: collapse; }
       td { padding: 4px 0; }
       .total { font-size: 15px; font-weight: 900; display: flex; justify-content: space-between; }
-      .paid { text-align: center; margin-top: 12px; padding: 6px; background: #dcfce7; color: #166534; font-weight: 800; border-radius: 8px; font-size: 12px; }
+      .paid { text-align: center; margin-top: 12px; padding: 6px; background: ${isPaid ? '#dcfce7' : '#fef3c7'}; color: ${isPaid ? '#166534' : '#92400e'}; font-weight: 800; border-radius: 8px; font-size: 12px; }
       @media print { .no-print { display: none; } }
     </style>
   </head>
@@ -84,7 +87,7 @@ export function OrderReceiptModal({
         <div><strong>Table:</strong> #${order.tableNumber}</div>
         <div><strong>Customer:</strong> ${escapeHtml(order.customerName)} (${escapeHtml(order.customerMobile)})</div>
         <div><strong>Guests:</strong> ${order.adultsCount} Adults, ${order.childrenCount} Children</div>
-        <div><strong>Paid At:</strong> ${escapeHtml(paidTime)}</div>
+        <div><strong>${isPaid ? 'Paid At' : 'Order Time'}:</strong> ${escapeHtml(billTime)}</div>
         <div><strong>Method:</strong> ${escapeHtml(paymentLabel)}</div>
         ${
           order.razorpayPaymentId
@@ -101,10 +104,10 @@ export function OrderReceiptModal({
       <table>${rowsHtml}</table>
       <div class="hr"></div>
       <div class="total">
-        <span>TOTAL PAID</span>
+        <span>${isPaid ? 'TOTAL PAID' : 'TOTAL BILL (CASH)'}</span>
         <span>${escapeHtml(formatCurrency(order.totalAmount, restaurant.currencySymbol))}</span>
       </div>
-      <div class="paid">PAYMENT COMPLETED • PAID</div>
+      <div class="paid">${isPaid ? 'PAYMENT COMPLETED • PAID' : 'CASH BILL • PAY AT TABLE / COUNTER'}</div>
     </div>
     <div class="no-print" style="text-align:center; margin-top:16px;">
       <button onclick="window.print()" style="padding:10px 18px; font-weight:800; cursor:pointer;">Print / Save PDF</button>
@@ -118,10 +121,10 @@ export function OrderReceiptModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
       <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-          <div className="flex items-center gap-2 text-emerald-700">
+          <div className={`flex items-center gap-2 ${isPaid ? 'text-emerald-700' : 'text-amber-700'}`}>
             <CheckCircle2 className="h-5 w-5" />
             <span className="text-sm font-extrabold uppercase tracking-wide">
-              Payment Receipt • PAID
+              {isPaid ? 'Payment Receipt • PAID' : 'Cash Bill • PAY AT TABLE'}
             </span>
           </div>
           <button
@@ -168,8 +171,8 @@ export function OrderReceiptModal({
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="text-stone-500">Paid At</span>
-              <span className="font-bold">{paidTime}</span>
+              <span className="text-stone-500">{isPaid ? 'Paid At' : 'Order Time'}</span>
+              <span className="font-bold">{billTime}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-stone-500">Payment</span>
@@ -212,7 +215,7 @@ export function OrderReceiptModal({
           <div className="my-3 border-t border-dashed border-stone-300" />
 
           <div className="flex items-center justify-between text-base font-black text-stone-900">
-            <span>Total Paid</span>
+            <span>{isPaid ? 'Total Paid' : 'Total Cash Bill'}</span>
             <span>{formatCurrency(order.totalAmount, restaurant.currencySymbol)}</span>
           </div>
         </div>
@@ -223,7 +226,7 @@ export function OrderReceiptModal({
           style={{ backgroundColor: restaurant.primaryColor }}
         >
           <Printer className="h-4 w-4" />
-          Print / Save PDF Receipt
+          {isPaid ? 'Print / Save PDF Receipt' : 'Print / Save Cash Bill'}
         </button>
       </div>
     </div>

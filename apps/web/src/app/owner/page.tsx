@@ -1532,14 +1532,18 @@ export default function OwnerPortalPage() {
                           </>
                         ))}
 
-                      {order.paymentStatus === 'PAID' && (
+                      {(order.paymentStatus === 'PAID' ||
+                        order.paymentSource === 'CASH') && (
                         <div className="mt-3 flex flex-wrap gap-2">
                           <button
                             type="button"
                             onClick={() => setReceiptOrder(order)}
                             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-bold text-stone-800"
                           >
-                            <ReceiptText className="h-3.5 w-3.5" /> View / Print Receipt
+                            <ReceiptText className="h-3.5 w-3.5" />{' '}
+                            {order.paymentStatus === 'PAID'
+                              ? 'View / Print Receipt'
+                              : 'View / Print Cash Bill'}
                           </button>
                           <a
                             href={`${getApiBaseUrl()}/api/owner/orders/${order.id}/receipt?download=1&token=${encodeURIComponent(

@@ -136,13 +136,16 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
     res.status(404).send('Order or restaurant not found');
     return;
   }
-  if (order.paymentStatus !== 'PAID') {
-    res.status(400).send('Receipt is available once payment is completed');
+  if (order.paymentStatus !== 'PAID' && order.paymentSource !== 'CASH') {
+    res.status(400).send('Receipt is available once online payment is confirmed');
     return;
   }
 
+  const isPaid = order.paymentStatus === 'PAID';
   const invoiceNo = getOrderInvoiceNumber(order, restaurant.name);
-  const paidTime = new Date(order.paidAt || order.updatedAt).toLocaleString('en-IN', {
+  const billTime = new Date(
+    order.paidAt || order.createdAt || order.updatedAt,
+  ).toLocaleString('en-IN', {
     timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -177,7 +180,7 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
       table { width: 100%; font-size: 12px; border-collapse: collapse; }
       td { padding: 4px 0; }
       .total { font-size: 15px; font-weight: 900; display: flex; justify-content: space-between; }
-      .paid { text-align: center; margin-top: 12px; padding: 6px; background: #dcfce7; color: #166534; font-weight: 800; border-radius: 8px; font-size: 12px; }
+      .paid { text-align: center; margin-top: 12px; padding: 6px; background: ${isPaid ? '#dcfce7' : '#fef3c7'}; color: ${isPaid ? '#166534' : '#92400e'}; font-weight: 800; border-radius: 8px; font-size: 12px; }
       @media print { .no-print { display: none; } }
     </style>
   </head>
@@ -194,16 +197,16 @@ ownerRouter.get('/orders/:orderId/receipt', async (req, res) => {
         <div><strong>Method:</strong> ${escapeReceiptHtml(methodLabel)}</div>
         ${order.razorpayPaymentId ? `<div><strong>Txn ID:</strong> ${escapeReceiptHtml(order.razorpayPaymentId)}</div>` : ''}
         ${order.paymentSource === 'ONLINE' && restaurant.ownerUpiId ? `<div><strong>Settled To:</strong> ${escapeReceiptHtml(restaurant.ownerUpiId)}</div>` : ''}
-        <div><strong>Paid At:</strong> ${escapeReceiptHtml(paidTime)}</div>
+        <div><strong>${isPaid ? 'Paid At' : 'Order Time'}:</strong> ${escapeReceiptHtml(billTime)}</div>
       </div>
       <div class="hr"></div>
       <table>${rowsHtml}</table>
       <div class="hr"></div>
       <div class="total">
-        <span>TOTAL PAID</span>
+        <span>${isPaid ? 'TOTAL PAID' : 'TOTAL BILL (CASH)'}</span>
         <span>${escapeReceiptHtml(restaurant.currencySymbol)}${order.totalAmount.toFixed(2).replace(/\.00$/, '')}</span>
       </div>
-      <div class="paid">PAYMENT COMPLETED • PAID</div>
+      <div class="paid">${isPaid ? 'PAYMENT COMPLETED • PAID' : 'CASH BILL • PAY AT TABLE / COUNTER'}</div>
     </div>
     <div class="no-print" style="text-align:center; margin-top:16px;">
       <button onclick="window.print()" style="padding:10px 18px;font-weight:800;cursor:pointer;">Print / Save PDF</button>

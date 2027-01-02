@@ -126,8 +126,9 @@ export function LiveOrderTracker({
 
   // Auto-close after 1 minute ONLY if no activity has been created on the feedback page
   useEffect(() => {
-    if (!shouldShowFeedback || feedbackActivity) return;
+    if (!shouldShowFeedback || feedbackActivity || receiptOpen) return;
 
+    setFeedbackSecondsLeft(60);
     const id = setInterval(() => {
       setFeedbackSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -149,6 +150,7 @@ export function LiveOrderTracker({
   }, [
     shouldShowFeedback,
     feedbackActivity,
+    receiptOpen,
     slug,
     order.id,
     sessionToken,
@@ -359,13 +361,15 @@ export function LiveOrderTracker({
           <span>{formatCurrency(order.totalAmount, restaurant.currencySymbol)}</span>
         </div>
 
-        {order.paymentStatus === 'PAID' && (
+        {(order.paymentStatus === 'PAID' || order.paymentSource === 'CASH') && (
           <button
             onClick={() => setReceiptOpen(true)}
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-600 bg-emerald-50 py-3 text-sm font-extrabold text-emerald-800 transition hover:bg-emerald-100"
           >
             <ReceiptText className="h-4 w-4" />
-            View / Print Paid Order Receipt
+            {order.paymentStatus === 'PAID'
+              ? 'View / Print Paid Order Receipt'
+              : 'View / Print Cash Order Bill'}
           </button>
         )}
 
@@ -460,7 +464,7 @@ export function LiveOrderTracker({
             )}
 
             <div className="mt-4 flex gap-2">
-              {order.paymentStatus === 'PAID' && (
+              {(order.paymentStatus === 'PAID' || order.paymentSource === 'CASH') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -469,7 +473,7 @@ export function LiveOrderTracker({
                   }}
                   className="rounded-2xl border border-stone-300 px-3 py-3 text-xs font-bold text-stone-700"
                 >
-                  Receipt
+                  Bill / Receipt
                 </button>
               )}
               <button
@@ -527,13 +531,13 @@ export function LiveOrderTracker({
             </p>
 
             <div className="mt-4 flex gap-2">
-              {order.paymentStatus === 'PAID' && (
+              {(order.paymentStatus === 'PAID' || order.paymentSource === 'CASH') && (
                 <button
                   type="button"
                   onClick={() => setReceiptOpen(true)}
                   className="flex-1 rounded-2xl border border-stone-300 py-2.5 text-xs font-bold text-stone-800"
                 >
-                  View Receipt
+                  View Bill / Receipt
                 </button>
               )}
               <button

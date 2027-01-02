@@ -220,50 +220,60 @@ publicRouter.get(
       return;
     }
 
-    if (table.status === 'RESERVED' && table.activeOrderId) {
-      if (
-        sessionToken &&
-        table.activeSessionToken &&
-        sessionToken === table.activeSessionToken
-      ) {
-        const activeOrder = await prisma.order.findUnique({
-          where: { id: table.activeOrderId },
-          include: { items: true },
-        });
-        if (activeOrder) {
-          const submittedExpired =
-            activeOrder.feedbackSubmittedAt != null &&
-            Date.now() - activeOrder.feedbackSubmittedAt.getTime() >= 60_000;
-          if (submittedExpired && !activeOrder.feedbackClosedAt) {
-            await prisma.order.update({
-              where: { id: activeOrder.id },
-              data: { feedbackClosedAt: new Date() },
-            });
-          }
-          if (activeOrder.feedbackClosedAt || submittedExpired) {
-            res.json({
-              state: 'CLOSED',
-              restaurant: toRestaurantBranding(restaurant),
-              reason: activeOrder.feedbackSubmittedAt
-                ? 'FEEDBACK_SUBMITTED'
-                : 'FEEDBACK_TIMEOUT',
-              message: activeOrder.feedbackSubmittedAt
-                ? `Thank you for your response on ${restaurant.name}, visit again... Your session has closed.`
-                : 'Feedback page closed after 1 minute of inactivity. Please scan the table QR at the café to start a new order.',
-            });
-            return;
-          }
+    // Keep a customer's session active for Live Order Tracking, Bill/Receipt, and 5-Star Feedback
+    // even if the owner already freed the table (as long as no other guest reserved the table yet
+    // and this customer hasn't finished/closed feedback).
+    if (sessionToken) {
+      const matchingOrder = await prisma.order.findFirst({
+        where: {
+          restaurantId: restaurant.id,
+          tableNumber,
+          sessionToken,
+        },
+        include: { items: true },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const tableOwnedBySomeoneElse =
+        table.status === 'RESERVED' &&
+        table.activeOrderId !== null &&
+        table.activeOrderId !== matchingOrder?.id;
+
+      if (matchingOrder && !tableOwnedBySomeoneElse) {
+        const submittedExpired =
+          matchingOrder.feedbackSubmittedAt != null &&
+          Date.now() - matchingOrder.feedbackSubmittedAt.getTime() >= 60_000;
+        if (submittedExpired && !matchingOrder.feedbackClosedAt) {
+          await prisma.order.update({
+            where: { id: matchingOrder.id },
+            data: { feedbackClosedAt: new Date() },
+          });
+        }
+        if (matchingOrder.feedbackClosedAt || submittedExpired) {
           res.json({
-            state: 'ACTIVE_SESSION',
+            state: 'CLOSED',
             restaurant: toRestaurantBranding(restaurant),
-            table: toDiningTableDTO(table),
-            order: toOrderDTO(activeOrder, restaurant.name),
-            streaks: streaks.map((s) => toStreakDTO(s, false)),
+            reason: matchingOrder.feedbackSubmittedAt
+              ? 'FEEDBACK_SUBMITTED'
+              : 'FEEDBACK_TIMEOUT',
+            message: matchingOrder.feedbackSubmittedAt
+              ? `Thank you for your response on ${restaurant.name}, visit again... Your session has closed.`
+              : 'Feedback page closed after 1 minute of inactivity. Please scan the table QR at the café to start a new order.',
           });
           return;
         }
+        res.json({
+          state: 'ACTIVE_SESSION',
+          restaurant: toRestaurantBranding(restaurant),
+          table: toDiningTableDTO(table),
+          order: toOrderDTO(matchingOrder, restaurant.name),
+          streaks: streaks.map((s) => toStreakDTO(s, false)),
+        });
+        return;
       }
+    }
 
+    if (table.status === 'RESERVED' && table.activeOrderId) {
       res.json({
         state: 'RESERVED',
         restaurant: toRestaurantBranding(restaurant),
@@ -918,7 +928,7 @@ publicRouter.get(
       res.status(403).json({ error: 'Invalid receipt session token' });
       return;
     }
-    if (order.paymentStatus !== 'PAID') {
+    if (order.paymentStatus !== 'PAID' && order.paymentSource !== 'CASH') {
       res.status(400).json({ error: 'Receipt is available once payment is done' });
       return;
     }

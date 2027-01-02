@@ -273,6 +273,18 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(etaJson.order.etaMinutes, 15);
     assert.equal(etaJson.order.orderStatus, 'PREPARING');
 
+    // 5b. Cash order bill/receipt is immediately available even before Cash Collected
+    const pendingCashCustReceipt = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${orderId}/receipt`,
+      { headers: { 'x-table-session': sessionToken } },
+    );
+    assert.equal(pendingCashCustReceipt.status, 200);
+    const pendingCashOwnerReceipt = await fetch(
+      `${baseUrl}/api/owner/orders/${orderId}/receipt?token=${encodeURIComponent(ownerToken)}`,
+    );
+    assert.equal(pendingCashOwnerReceipt.status, 200);
+    assert.ok((await pendingCashOwnerReceipt.text()).includes('CASH BILL'));
+
     // 6. Owner marks Cash Collected & frees table
     const payRes = await fetch(`${baseUrl}/api/owner/orders/${orderId}/payment`, {
       method: 'PATCH',
@@ -285,6 +297,15 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(payRes.status, 200);
     const payJson = (await payRes.json()) as { table: { status: string } };
     assert.equal(payJson.table.status, 'AVAILABLE');
+
+    // 6a. Existing customer retains ACTIVE_SESSION after table is freed so 5-Star Feedback still shows
+    const scanAfterFree = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+      { headers: { 'x-table-session': sessionToken } },
+    );
+    assert.equal(scanAfterFree.status, 200);
+    const scanAfterFreeJson = (await scanAfterFree.json()) as { state: string };
+    assert.equal(scanAfterFreeJson.state, 'ACTIVE_SESSION');
 
     // 6b. Customer can fetch paid order receipt using sessionToken
     const receiptRes = await fetch(

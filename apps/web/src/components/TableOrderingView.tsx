@@ -206,6 +206,11 @@ export function TableOrderingView({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [scanSecondsLeft, setScanSecondsLeft] = useState<number | null>(null);
   const wasInsideGeofenceRef = useRef(false);
+  const scanStateRef = useRef<TableScanState | null>(initialScanState ?? null);
+
+  useEffect(() => {
+    scanStateRef.current = scanState;
+  }, [scanState]);
 
   // 30m geofence location check state (active only when restaurant lat/lng is pinned)
   const [geoStatus, setGeoStatus] = useState<
@@ -602,6 +607,12 @@ export function TableOrderingView({
     socket.on(SOCKET_EVENTS.TABLE_UPDATED, (updatedTable: DiningTableDTO) => {
       if (updatedTable.tableNumber !== tableNumber) return;
       if (updatedTable.status === 'AVAILABLE') {
+        const current = scanStateRef.current;
+        if (current?.state === 'ACTIVE_SESSION' && !current.order.feedbackClosedAt) {
+          // Keep the customer in ACTIVE_SESSION so they can view receipt & submit 5-star feedback
+          // even after the owner frees the table.
+          return;
+        }
         if (typeof window !== 'undefined') {
           window.localStorage.removeItem(getSessionStorageKey(slug, tableNumber));
           document.cookie = `${getSessionCookieName(slug, tableNumber)}=; path=/; max-age=0`;
@@ -735,6 +746,7 @@ export function TableOrderingView({
     );
 
     if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(getScanStorageKey(slug, tableNumber));
       window.localStorage.setItem(
         getSessionStorageKey(slug, tableNumber),
         result.sessionToken,
@@ -753,7 +765,11 @@ export function TableOrderingView({
     setRazorpaySheet(null);
     setCheckoutOpen(false);
     setCart({});
-    if (result.order.paymentStatus === 'PAID' && scanState) {
+    if (
+      (result.order.paymentStatus === 'PAID' ||
+        result.order.paymentSource === 'CASH') &&
+      scanState
+    ) {
       setReceiptData({ restaurant: scanState.restaurant, order: result.order });
     }
     await loadState();
@@ -1003,6 +1019,7 @@ export function TableOrderingView({
           onSessionClosed={(reason, message) => {
             if (typeof window !== 'undefined') {
               window.localStorage.removeItem(getSessionStorageKey(slug, tableNumber));
+              window.sessionStorage.removeItem(getScanStorageKey(slug, tableNumber));
               document.cookie = `${getSessionCookieName(slug, tableNumber)}=; path=/; max-age=0`;
             }
             setReceiptData(null);
