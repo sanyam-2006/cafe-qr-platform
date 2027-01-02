@@ -193,7 +193,7 @@ export function TableOrderingView({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [scanSecondsLeft, setScanSecondsLeft] = useState<number | null>(null);
-  const lastActivityPingRef = useRef<number>(0);
+  const wasInsideGeofenceRef = useRef(false);
 
   // 30m geofence location check state (active only when restaurant lat/lng is pinned)
   const [geoStatus, setGeoStatus] = useState<
@@ -283,10 +283,16 @@ export function TableOrderingView({
     [slug, tableNumber],
   );
 
-  // Enforce 2-minute inactivity auto-close on QR scan window if customer stops interacting
+  // Enforce 5-minute scan countdown ONLY until the customer adds at least 1 item to the cart.
+  // Once any item is added to cart (hasCartActivity = true), permanently remove the scan timer.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') {
+    if (
+      adminPreview ||
+      !scanState ||
+      scanState.state !== 'AVAILABLE' ||
+      scanState.hasCartActivity
+    ) {
       setScanSecondsLeft(null);
       return;
     }
@@ -304,6 +310,7 @@ export function TableOrderingView({
             JSON.stringify({
               scanToken: scanState.scanToken,
               scanExpiresAt: scanState.scanExpiresAt,
+              hasCartActivity: false,
               closed: true,
             }),
           );
@@ -319,7 +326,7 @@ export function TableOrderingView({
           restaurant: scanState.restaurant,
           reason: 'SCAN_EXPIRED',
           message:
-            'Your QR session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
+            'Your QR session closed after 5 minutes without adding any item to your cart. Please scan the table QR code at the café again.',
         });
         try {
           window.close();
@@ -338,51 +345,52 @@ export function TableOrderingView({
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [scanState, slug, tableNumber]);
-
-  // Reset the 2-minute inactivity window when the customer actively uses the menu
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') return;
-
-    const handleActivity = () => {
-      const now = Date.now();
-      if (now - lastActivityPingRef.current < 15_000) return;
-      lastActivityPingRef.current = now;
-      void pingScanActivity(slug, tableNumber, scanState.scanToken).then((res) => {
-        if (!res?.scanExpiresAt) return;
-        try {
-          window.sessionStorage.setItem(
-            getScanStorageKey(slug, tableNumber),
-            JSON.stringify({
-              scanToken: scanState.scanToken,
-              scanExpiresAt: res.scanExpiresAt,
-              closed: false,
-            }),
-          );
-        } catch {
-          // ignore storage failure
-        }
-        setScanState((prev) =>
-          prev && prev.state === 'AVAILABLE' && prev.scanToken === scanState.scanToken
-            ? { ...prev, scanExpiresAt: res.scanExpiresAt }
-            : prev,
-        );
-      });
-    };
-
-    window.addEventListener('pointerdown', handleActivity, { passive: true });
-    window.addEventListener('keydown', handleActivity, { passive: true });
-    return () => {
-      window.removeEventListener('pointerdown', handleActivity);
-      window.removeEventListener('keydown', handleActivity);
-    };
-  }, [scanState, slug, tableNumber]);
+  }, [adminPreview, scanState, slug, tableNumber]);
 
   const restLat = scanState?.restaurant.latitude ?? null;
   const restLng = scanState?.restaurant.longitude ?? null;
   const restRadius = scanState?.restaurant.geofenceRadiusMeters ?? 30;
   const restNameForGeo = scanState?.restaurant.name ?? 'the café';
+
+  const closeForGeofenceExit = useCallback(
+    (distMeters: number) => {
+      if (!scanState || scanState.state === 'CLOSED' || scanState.state === 'PAUSED') {
+        return;
+      }
+      if (scanState.state === 'AVAILABLE' && typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.setItem(
+            getScanStorageKey(slug, tableNumber),
+            JSON.stringify({
+              scanToken: scanState.scanToken,
+              scanExpiresAt: scanState.scanExpiresAt,
+              closed: true,
+            }),
+          );
+        } catch {
+          // ignore storage error
+        }
+        void closeTableScanSession(slug, tableNumber, scanState.scanToken);
+      }
+      setCheckoutOpen(false);
+      setRazorpaySheet(null);
+      setCart({});
+      setGeoStatus('out_of_range');
+      setGeoDistanceMeters(Math.round(distMeters));
+      setScanState({
+        state: 'CLOSED',
+        restaurant: scanState.restaurant,
+        reason: 'GEOFENCE_EXIT',
+        message: `Thank you for visiting ${restNameForGeo}! You moved outside the ${restRadius}m café protection radius (${Math.round(distMeters)}m away), so this session closed safely. Visit again...`,
+      });
+      try {
+        window.close();
+      } catch {
+        // window.close may be blocked by mobile browsers
+      }
+    },
+    [restNameForGeo, restRadius, scanState, slug, tableNumber],
+  );
 
   const verifyGeofence = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -408,11 +416,16 @@ export function TableOrderingView({
         const dist = calculateDistanceMeters(restLat, restLng, lat, lng);
         setGeoDistanceMeters(Math.round(dist));
         if (dist > restRadius) {
-          setGeoStatus('out_of_range');
-          setGeoErrorMsg(
-            `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
-          );
+          if (wasInsideGeofenceRef.current) {
+            closeForGeofenceExit(dist);
+          } else {
+            setGeoStatus('out_of_range');
+            setGeoErrorMsg(
+              `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
+            );
+          }
         } else {
+          wasInsideGeofenceRef.current = true;
           setGeoStatus('ok');
         }
       },
@@ -424,12 +437,66 @@ export function TableOrderingView({
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 },
     );
-  }, [restLat, restLng, restRadius, restNameForGeo]);
+  }, [closeForGeofenceExit, restLat, restLng, restRadius, restNameForGeo]);
 
   useEffect(() => {
     if (adminPreview || !scanState || scanState.state !== 'AVAILABLE') return;
     verifyGeofence();
   }, [adminPreview, scanState?.state, verifyGeofence]);
+
+  // Continuous live GPS geofence monitor: if customer leaves the protection radius while browsing/ordering,
+  // auto-close the site with a Thank You page.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (
+      adminPreview ||
+      !scanState ||
+      (scanState.state !== 'AVAILABLE' && scanState.state !== 'ACTIVE_SESSION') ||
+      restLat == null ||
+      restLng == null ||
+      !navigator.geolocation
+    ) {
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setGeoCoords({ lat, lng });
+        const dist = calculateDistanceMeters(restLat, restLng, lat, lng);
+        setGeoDistanceMeters(Math.round(dist));
+        if (dist <= restRadius) {
+          wasInsideGeofenceRef.current = true;
+          setGeoStatus('ok');
+          setGeoErrorMsg(null);
+        } else if (wasInsideGeofenceRef.current) {
+          closeForGeofenceExit(dist);
+        } else {
+          setGeoStatus('out_of_range');
+          setGeoErrorMsg(
+            `You are ${Math.round(dist)}m away from ${restNameForGeo}. Customer ordering only works within ${restRadius}m of the restaurant.`,
+          );
+        }
+      },
+      () => {
+        // Ignore transient watch timeouts; initial check / manual retry handles denied permissions
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [
+    adminPreview,
+    closeForGeofenceExit,
+    restLat,
+    restLng,
+    restNameForGeo,
+    restRadius,
+    scanState?.state,
+  ]);
 
   // When a customer switches to GPay/PhonePe on iOS/Android and returns, or waits for owner QR confirmation,
   // refresh state on focus/visibility and poll gently so they never stay stuck if OS paused WebSockets.
@@ -564,6 +631,42 @@ export function TableOrderingView({
     }
     return { count, total };
   }, [availableItems, cart]);
+
+  // Permanently unlock & remove the 5-minute idle timer as soon as customer adds any item to cart
+  useEffect(() => {
+    if (
+      adminPreview ||
+      !scanState ||
+      scanState.state !== 'AVAILABLE' ||
+      scanState.hasCartActivity ||
+      cartSummary.count <= 0
+    ) {
+      return;
+    }
+
+    const tokenForUnlock = scanState.scanToken;
+    setScanState((prev) =>
+      prev && prev.state === 'AVAILABLE' && prev.scanToken === tokenForUnlock
+        ? { ...prev, hasCartActivity: true }
+        : prev,
+    );
+    void pingScanActivity(slug, tableNumber, tokenForUnlock, true).then((res) => {
+      if (!res?.scanExpiresAt || typeof window === 'undefined') return;
+      try {
+        window.sessionStorage.setItem(
+          getScanStorageKey(slug, tableNumber),
+          JSON.stringify({
+            scanToken: tokenForUnlock,
+            scanExpiresAt: res.scanExpiresAt,
+            hasCartActivity: true,
+            closed: false,
+          }),
+        );
+      } catch {
+        // ignore storage failure
+      }
+    });
+  }, [adminPreview, cartSummary.count, scanState, slug, tableNumber]);
 
   function updateQty(itemId: string, delta: number) {
     setCart((prev) => {
@@ -783,8 +886,16 @@ export function TableOrderingView({
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/20 text-lg font-black tracking-tight backdrop-blur">
-              {restaurant.logoText}
+            <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-2xl bg-white/20 text-lg font-black tracking-tight backdrop-blur">
+              {restaurant.logoImageUrl ? (
+                <img
+                  src={restaurant.logoImageUrl}
+                  alt={restaurant.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                restaurant.logoText
+              )}
             </div>
             <div>
               <h1 className="text-xl font-extrabold tracking-tight">
@@ -869,15 +980,16 @@ export function TableOrderingView({
         />
       )}
 
-      {/* State 4: CLOSED session (10-min scan timeout, 1-min feedback idle, or feedback submitted) */}
+      {/* State 4: CLOSED session (5-min empty-cart timeout, geofence exit, 1-min feedback idle, or feedback submitted) */}
       {scanState.state === 'CLOSED' && (
         <section className="rounded-3xl border border-stone-200 bg-white p-8 text-center shadow-sm">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-700">
             <Lock className="h-7 w-7" />
           </div>
           <h2 className="mt-4 text-xl font-extrabold text-stone-900">
-            {scanState.reason === 'FEEDBACK_SUBMITTED'
-              ? 'Thank You! Session Closed'
+            {scanState.reason === 'FEEDBACK_SUBMITTED' ||
+            scanState.reason === 'GEOFENCE_EXIT'
+              ? `Thank You for Visiting ${restaurant.name}!`
               : 'Session Closed Automatically'}
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
@@ -947,9 +1059,11 @@ export function TableOrderingView({
               </div>
             ) : (
               scanSecondsLeft !== null && (
-                <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
-                  <span>Table #{tableNumber} Active Scan (2m idle limit)</span>
-                  <span className="font-mono font-extrabold">
+                <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
+                  <span>
+                    Table #{tableNumber} Active Scan (5m limit — add any item to keep open)
+                  </span>
+                  <span className="shrink-0 font-mono font-extrabold">
                     Closes in {Math.floor(scanSecondsLeft / 60)}:
                     {String(scanSecondsLeft % 60).padStart(2, '0')}
                   </span>
@@ -1054,12 +1168,19 @@ export function TableOrderingView({
                     return (
                       <div
                         key={item.id}
-                        className={`flex items-center justify-between gap-4 rounded-2xl border bg-white p-4 shadow-sm ${
+                        className={`flex items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-sm ${
                           item.inStock
                             ? 'border-stone-200'
                             : 'border-stone-200/70 opacity-60'
                         }`}
                       >
+                        {item.imageUrl && (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-16 w-16 shrink-0 rounded-xl border border-stone-200 object-cover"
+                          />
+                        )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span

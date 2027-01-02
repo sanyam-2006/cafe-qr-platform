@@ -23,6 +23,7 @@ export interface RestaurantBranding {
   accentColor: string;
   currencySymbol: string;
   logoText: string;
+  logoImageUrl?: string | null;
   address?: string | null;
   ownerUpiId?: string | null;
   ownerUpiQrUrl?: string | null;
@@ -172,7 +173,8 @@ export interface RestaurantFeedbackSummaryDTO {
 export type SessionClosedReason =
   | 'SCAN_EXPIRED'
   | 'FEEDBACK_TIMEOUT'
-  | 'FEEDBACK_SUBMITTED';
+  | 'FEEDBACK_SUBMITTED'
+  | 'GEOFENCE_EXIT';
 
 export type TableScanState =
   | {
@@ -184,6 +186,7 @@ export type TableScanState =
       streaks: CustomerStreakDTO[];
       scanToken: string;
       scanExpiresAt: string;
+      hasCartActivity?: boolean;
     }
   | {
       state: 'ACTIVE_SESSION';

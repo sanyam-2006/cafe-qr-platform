@@ -663,8 +663,23 @@ export default function SuperAdminPage() {
                 key={r.id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50 p-3"
               >
-                <div>
-                  <p className="text-sm font-bold text-stone-900">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl text-xs font-black text-white"
+                    style={{ backgroundColor: r.primaryColor }}
+                  >
+                    {r.logoImageUrl ? (
+                      <img
+                        src={r.logoImageUrl}
+                        alt={r.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      r.logoText
+                    )}
+                  </span>
+                  <div>
+                    <p className="text-sm font-bold text-stone-900">
                     {r.name}{' '}
                     <span className="ml-1 rounded bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-900">
                       {r.restaurantCode}
@@ -688,6 +703,7 @@ export default function SuperAdminPage() {
                   <p className="text-xs text-stone-500">
                     /r/{r.slug}/t/1 • {r.counts.tables} tables • {r.counts.orders} orders
                   </p>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button

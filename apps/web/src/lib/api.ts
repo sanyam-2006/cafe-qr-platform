@@ -176,7 +176,8 @@ export async function pingScanActivity(
   slug: string,
   tableNumber: number,
   scanToken: string,
-): Promise<{ scanExpiresAt: string } | null> {
+  hasCartActivity = false,
+): Promise<{ hasCartActivity: boolean; scanExpiresAt: string } | null> {
   try {
     const res = await fetch(
       `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan/activity`,
@@ -186,11 +187,11 @@ export async function pingScanActivity(
           'Content-Type': 'application/json',
           'x-scan-token': scanToken,
         },
-        body: JSON.stringify({ scanToken }),
+        body: JSON.stringify({ scanToken, hasCartActivity }),
       },
     );
     if (!res.ok) return null;
-    return (await res.json()) as { scanExpiresAt: string };
+    return (await res.json()) as { hasCartActivity: boolean; scanExpiresAt: string };
   } catch {
     return null;
   }

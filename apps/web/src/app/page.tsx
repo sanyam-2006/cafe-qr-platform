@@ -72,10 +72,18 @@ export default async function HomePage() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span
-                      className="flex h-10 w-10 items-center justify-center rounded-xl text-sm font-black text-white"
+                      className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl text-sm font-black text-white"
                       style={{ backgroundColor: rest.primaryColor }}
                     >
-                      {rest.logoText}
+                      {rest.logoImageUrl ? (
+                        <img
+                          src={rest.logoImageUrl}
+                          alt={rest.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        rest.logoText
+                      )}
                     </span>
                     <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-bold text-stone-700">
                       ID: {rest.restaurantCode}

@@ -25,8 +25,8 @@ import {
 } from '../realtime/socket';
 
 export const publicRouter = Router();
-const SCAN_WINDOW_MS = 2 * 60 * 1000; // 2 minutes inactivity limit per QR scan
-const SCAN_MAX_WINDOW_MS = 10 * 60 * 1000; // 10 minutes max active menu session
+const SCAN_WINDOW_MS = 5 * 60 * 1000; // 5 minutes if no item added to cart
+const SCAN_CART_WINDOW_MS = 24 * 60 * 60 * 1000; // Unlocked permanently once an item is added to cart
 
 function checkCustomerGeofence(
   restaurant: {
@@ -284,9 +284,14 @@ publicRouter.get(
         existingScan.restaurantId !== restaurant.id ||
         existingScan.tableNumber !== tableNumber ||
         existingScan.closedAt !== null ||
-        existingScan.expiresAt <= now
+        (!existingScan.hasCartActivity && existingScan.expiresAt <= now)
       ) {
-        if (existingScan && existingScan.closedAt === null && existingScan.expiresAt <= now) {
+        if (
+          existingScan &&
+          existingScan.closedAt === null &&
+          !existingScan.hasCartActivity &&
+          existingScan.expiresAt <= now
+        ) {
           await prisma.tableScanSession.update({
             where: { id: existingScan.id },
             data: { closedAt: now },
@@ -297,7 +302,7 @@ publicRouter.get(
           restaurant: toRestaurantBranding(restaurant),
           reason: 'SCAN_EXPIRED',
           message:
-            'Your QR session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
+            'Your QR session closed after 5 minutes without adding an item. Please scan the table QR code at the café again.',
         });
         return;
       }
@@ -333,6 +338,7 @@ publicRouter.get(
       streaks: streaks.map((s) => toStreakDTO(s, false)),
       scanToken: activeScanSession.token,
       scanExpiresAt: activeScanSession.expiresAt.toISOString(),
+      hasCartActivity: activeScanSession.hasCartActivity,
     });
   },
 );
@@ -473,9 +479,14 @@ publicRouter.post(
       scanSession.restaurantId !== restaurant.id ||
       scanSession.tableNumber !== tableNumber ||
       scanSession.closedAt !== null ||
-      scanSession.expiresAt <= now
+      (!scanSession.hasCartActivity && scanSession.expiresAt <= now)
     ) {
-      if (scanSession && scanSession.closedAt === null && scanSession.expiresAt <= now) {
+      if (
+        scanSession &&
+        scanSession.closedAt === null &&
+        !scanSession.hasCartActivity &&
+        scanSession.expiresAt <= now
+      ) {
         await prisma.tableScanSession.update({
           where: { id: scanSession.id },
           data: { closedAt: now },
@@ -483,7 +494,7 @@ publicRouter.post(
       }
       res.status(410).json({
         error:
-          'Your QR scan session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
+          'Your 5-minute QR scan session expired without adding items. Please scan the table QR code at the café again.',
         code: 'SCAN_EXPIRED',
       });
       return;
@@ -594,9 +605,14 @@ publicRouter.post(
       scanSession.restaurantId !== restaurant.id ||
       scanSession.tableNumber !== tableNumber ||
       scanSession.closedAt !== null ||
-      scanSession.expiresAt <= now
+      (!scanSession.hasCartActivity && scanSession.expiresAt <= now)
     ) {
-      if (scanSession && scanSession.closedAt === null && scanSession.expiresAt <= now) {
+      if (
+        scanSession &&
+        scanSession.closedAt === null &&
+        !scanSession.hasCartActivity &&
+        scanSession.expiresAt <= now
+      ) {
         await prisma.tableScanSession.update({
           where: { id: scanSession.id },
           data: { closedAt: now },
@@ -604,7 +620,7 @@ publicRouter.post(
       }
       res.status(410).json({
         error:
-          'Your QR scan session closed after 2 minutes of inactivity. Please scan the table QR code at the café again.',
+          'Your 5-minute QR scan session expired without adding items. Please scan the table QR code at the café again.',
         code: 'SCAN_EXPIRED',
       });
       return;
@@ -878,23 +894,30 @@ publicRouter.post(
       !scanSession ||
       scanSession.restaurant.slug !== req.params.slug ||
       scanSession.closedAt !== null ||
-      scanSession.expiresAt <= now
+      (!scanSession.hasCartActivity && scanSession.expiresAt <= now)
     ) {
       res.status(410).json({ error: 'Scan session expired', code: 'SCAN_EXPIRED' });
       return;
     }
 
-    const maxAllowedExpiry = new Date(
-      scanSession.createdAt.getTime() + SCAN_MAX_WINDOW_MS,
-    );
-    const nextExpiry = new Date(
-      Math.min(maxAllowedExpiry.getTime(), now.getTime() + SCAN_WINDOW_MS),
-    );
+    const markCartActive = req.body?.hasCartActivity === true;
     const updated = await prisma.tableScanSession.update({
       where: { id: scanSession.id },
-      data: { expiresAt: nextExpiry },
+      data: markCartActive
+        ? {
+            hasCartActivity: true,
+            expiresAt: new Date(now.getTime() + SCAN_CART_WINDOW_MS),
+          }
+        : {
+            expiresAt: scanSession.hasCartActivity
+              ? scanSession.expiresAt
+              : new Date(now.getTime() + SCAN_WINDOW_MS),
+          },
     });
-    res.json({ scanExpiresAt: updated.expiresAt.toISOString() });
+    res.json({
+      hasCartActivity: updated.hasCartActivity,
+      scanExpiresAt: updated.expiresAt.toISOString(),
+    });
   },
 );
 

@@ -20,11 +20,14 @@ import {
   ArrowLeft,
   BarChart3,
   Bell,
+  Calendar,
+  Camera,
   Clock,
   CreditCard,
   Download,
   FileSpreadsheet,
   Flame,
+  Image as ImageIcon,
   LogOut,
   MapPin,
   Monitor,
@@ -84,6 +87,48 @@ function isoDateOffset(daysOffset = 0): string {
   return `${y}-${m}-${day}`;
 }
 
+function formatOrderDateTimeIST(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+async function compressImageFile(file: File, maxDim = 600): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read selected image file.'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Selected file is not a valid image.'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function OwnerPortalPage() {
   const [session, setSession] = useState<OwnerSession | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -117,8 +162,10 @@ export default function OwnerPortalPage() {
   const [itemName, setItemName] = useState('');
   const [itemDesc, setItemDesc] = useState('');
   const [itemPrice, setItemPrice] = useState('');
+  const [itemImageUrl, setItemImageUrl] = useState<string>('');
   const [isVeg, setIsVeg] = useState(true);
   const [menuFilterCatId, setMenuFilterCatId] = useState<string>('ALL');
+  const [dpUploading, setDpUploading] = useState(false);
 
   // Notifications & Modals
   const [notifications, setNotifications] = useState<OwnerNotificationItem[]>([]);
@@ -288,14 +335,45 @@ export default function OwnerPortalPage() {
     };
   }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
 
+  // Automatic real-time GPS detection while the Location Lock modal is open
+  useEffect(() => {
+    if (!locationOpen || typeof window === 'undefined') return;
+    if (!navigator.geolocation) {
+      setLocationSavedMsg('GPS is not supported on this browser.');
+      return;
+    }
+    setLocationSavedMsg('Detecting live GPS coordinates automatically...');
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        setLatInput(pos.coords.latitude.toFixed(6));
+        setLngInput(pos.coords.longitude.toFixed(6));
+        setLocationSavedMsg(
+          `Live GPS synced (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock to apply.`,
+        );
+      },
+      () => {
+        setLocationSavedMsg(
+          'Location permission blocked. Allow browser GPS or enter coordinates manually.',
+        );
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
+    );
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [locationOpen]);
+
   const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
+    const filtered = orders.filter((o) => {
       const isActive =
         o.orderStatus !== 'COMPLETED' && o.orderStatus !== 'CANCELLED';
       if (orderView === 'current') return isActive;
       if (orderView === 'completed') return !isActive;
       return true;
     });
+    return [...filtered].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
   }, [orders, orderView]);
 
   const currentOrderCount = useMemo(
@@ -486,13 +564,80 @@ export default function OwnerPortalPage() {
         style={{ backgroundColor: restaurant.primaryColor }}
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/20 text-sm font-black">
-            {restaurant.logoText}
-          </div>
-          <div>
-            <strong className="text-base">{restaurant.name}</strong>
-            <div className="text-xs opacity-85">
-              PC Owner Portal • ID: {restaurant.restaurantCode} • {session.ownerName}
+          <div className="flex items-center gap-2">
+            <label
+              className="group relative flex h-12 w-12 cursor-pointer items-center justify-center overflow-hidden rounded-xl bg-white/20 text-sm font-black shadow-sm ring-1 ring-white/30"
+              title="Click to upload Café DP from your device"
+            >
+              {restaurant.logoImageUrl ? (
+                <img
+                  src={restaurant.logoImageUrl}
+                  alt={restaurant.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                restaurant.logoText
+              )}
+              <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition group-hover:opacity-100">
+                <Camera className="h-4 w-4 text-white" />
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                disabled={dpUploading}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setDpUploading(true);
+                  try {
+                    const dataUrl = await compressImageFile(file, 256);
+                    const res = await ownerWebApi.updateBranding(token, {
+                      logoImageUrl: dataUrl,
+                    });
+                    persistSession({ ...session, restaurant: res.restaurant });
+                    setLiveToast('Café DP updated across website & customer QR menu!');
+                    setTimeout(() => setLiveToast(null), 4000);
+                  } catch (err) {
+                    setLiveToast(
+                      err instanceof Error ? err.message : 'Failed to upload DP.',
+                    );
+                  } finally {
+                    setDpUploading(false);
+                  }
+                }}
+              />
+            </label>
+            <div className="flex flex-col gap-0.5">
+              <strong className="text-base leading-tight">{restaurant.name}</strong>
+              <div className="flex flex-wrap items-center gap-2 text-xs opacity-90">
+                <span>
+                  PC Owner Portal • ID: {restaurant.restaurantCode} • {session.ownerName}
+                </span>
+                {restaurant.logoImageUrl && (
+                  <button
+                    type="button"
+                    disabled={dpUploading}
+                    onClick={async () => {
+                      setDpUploading(true);
+                      try {
+                        const res = await ownerWebApi.updateBranding(token, {
+                          logoImageUrl: null,
+                        });
+                        persistSession({ ...session, restaurant: res.restaurant });
+                        setLiveToast('Café DP removed (reverted to initials).');
+                        setTimeout(() => setLiveToast(null), 3000);
+                      } finally {
+                        setDpUploading(false);
+                      }
+                    }}
+                    className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-bold hover:bg-black/40"
+                  >
+                    Remove DP
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -773,34 +918,40 @@ export default function OwnerPortalPage() {
               <strong>30 meters</strong>) of your café.
             </p>
             <div className="mt-4 space-y-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!navigator.geolocation) {
-                    setLocationSavedMsg('GPS is not supported on this browser.');
-                    return;
-                  }
-                  setLocationSavedMsg('Reading your exact café GPS coordinates...');
-                  navigator.geolocation.getCurrentPosition(
-                    (pos) => {
-                      setLatInput(pos.coords.latitude.toFixed(6));
-                      setLngInput(pos.coords.longitude.toFixed(6));
-                      setLocationSavedMsg(
-                        `Pinned current GPS (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock below.`,
-                      );
-                    },
-                    () => {
-                      setLocationSavedMsg(
-                        'Location permission denied. Allow GPS or enter coordinates manually.',
-                      );
-                    },
-                    { enableHighAccuracy: true, timeout: 10000 },
-                  );
-                }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-extrabold text-amber-950"
-              >
-                <MapPin className="h-4 w-4" /> Use Current Café Location (GPS)
-              </button>
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-900">
+                <span className="flex items-center gap-1.5">
+                  <MapPin className="h-4 w-4 text-emerald-700" />
+                  Real-Time Auto GPS Active
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!navigator.geolocation) {
+                      setLocationSavedMsg('GPS is not supported on this browser.');
+                      return;
+                    }
+                    setLocationSavedMsg('Refreshing live GPS position...');
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        setLatInput(pos.coords.latitude.toFixed(6));
+                        setLngInput(pos.coords.longitude.toFixed(6));
+                        setLocationSavedMsg(
+                          `Live GPS synced (±${Math.round(pos.coords.accuracy)}m accuracy). Click Save Location Lock to apply.`,
+                        );
+                      },
+                      () => {
+                        setLocationSavedMsg(
+                          'Location permission denied. Allow GPS or enter coordinates manually.',
+                        );
+                      },
+                      { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 },
+                    );
+                  }}
+                  className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 shadow-sm ring-1 ring-emerald-200"
+                >
+                  Re-Detect Now
+                </button>
+              </div>
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
@@ -1162,6 +1313,10 @@ export default function OwnerPortalPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-lg bg-stone-900 px-2.5 py-1 text-xs font-extrabold text-white">
                             Table #{order.tableNumber}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800">
+                            <Calendar className="h-3.5 w-3.5" />
+                            {formatOrderDateTimeIST(order.createdAt)}
                           </span>
                           <span className="rounded-lg bg-stone-100 px-2 py-1 font-mono text-[11px] font-bold text-stone-700">
                             Invoice No. {getOrderInvoiceNumber(order, restaurant.name)}
@@ -1545,11 +1700,13 @@ export default function OwnerPortalPage() {
                     description: itemDesc.trim(),
                     price: priceNum,
                     isVeg,
+                    imageUrl: itemImageUrl || null,
                   });
                   setItems((prev) => [...prev, res.item]);
                   setItemName('');
                   setItemDesc('');
                   setItemPrice('');
+                  setItemImageUrl('');
                 }}
                 className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm lg:col-span-2"
               >
@@ -1590,6 +1747,42 @@ export default function OwnerPortalPage() {
                     onChange={(e) => setItemDesc(e.target.value)}
                     className="min-w-[200px] flex-1 rounded-xl border border-stone-300 px-3 py-2 text-sm"
                   />
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 hover:bg-stone-100">
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    {itemImageUrl ? 'Change Photo' : 'Upload Dish Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const dataUrl = await compressImageFile(file, 600);
+                          setItemImageUrl(dataUrl);
+                        } catch {
+                          // ignore invalid image
+                        }
+                      }}
+                    />
+                  </label>
+                  {itemImageUrl && (
+                    <div className="flex items-center gap-1.5">
+                      <img
+                        src={itemImageUrl}
+                        alt="New dish preview"
+                        className="h-9 w-9 rounded-lg border border-stone-300 object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setItemImageUrl('')}
+                        className="text-xs font-bold text-red-600"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
                   <label className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
                     <input
                       type="checkbox"
@@ -1675,18 +1868,72 @@ export default function OwnerPortalPage() {
                       key={item.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-100 bg-stone-50 px-4 py-3"
                     >
-                      <div>
-                        <strong className="text-sm text-stone-900">
-                          {item.isVeg ? '🟢' : '🔴'} {item.name}
-                        </strong>{' '}
-                        <span className="text-xs font-bold text-stone-500">
-                          ({formatCurrency(item.price, restaurant.currencySymbol)})
-                        </span>
-                        {item.description && (
-                          <p className="text-xs text-stone-500">{item.description}</p>
+                      <div className="flex items-center gap-3">
+                        {item.imageUrl && (
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 object-cover"
+                          />
                         )}
+                        <div>
+                          <strong className="text-sm text-stone-900">
+                            {item.isVeg ? '🟢' : '🔴'} {item.name}
+                          </strong>{' '}
+                          <span className="text-xs font-bold text-stone-500">
+                            ({formatCurrency(item.price, restaurant.currencySymbol)})
+                          </span>
+                          {item.description && (
+                            <p className="text-xs text-stone-500">{item.description}</p>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-700 hover:bg-stone-100">
+                          <ImageIcon className="h-3.5 w-3.5" />
+                          {item.imageUrl ? 'Change Photo' : 'Add Photo'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              try {
+                                const dataUrl = await compressImageFile(file, 600);
+                                const res = await ownerWebApi.updateItemImage(
+                                  token,
+                                  item.id,
+                                  dataUrl,
+                                );
+                                setItems((prev) =>
+                                  prev.map((m) => (m.id === item.id ? res.item : m)),
+                                );
+                              } catch {
+                                // ignore invalid image
+                              }
+                            }}
+                          />
+                        </label>
+                        {item.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await ownerWebApi.updateItemImage(
+                                token,
+                                item.id,
+                                null,
+                              );
+                              setItems((prev) =>
+                                prev.map((m) => (m.id === item.id ? res.item : m)),
+                              );
+                            }}
+                            className="rounded-lg border border-stone-200 bg-white px-2 py-1 text-xs font-bold text-stone-500 hover:text-red-600"
+                          >
+                            Remove Photo
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {

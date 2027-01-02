@@ -17,6 +17,7 @@ model Restaurant {
   accentColor    String           @default("#f59e0b")
   currencySymbol String           @default("₹")
   logoText          String           @default("CF")
+  logoImageUrl      String?
   address            String?
   ownerUpiId         String?
   ownerUpiQrUrl      String?
@@ -46,11 +47,12 @@ model TableScanSession {
   id           String     @id @default(cuid())
   restaurantId String
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
-  tableNumber  Int
-  token        String     @unique
-  expiresAt    DateTime
-  closedAt     DateTime?
-  createdAt    DateTime   @default(now())
+  tableNumber     Int
+  token           String     @unique
+  expiresAt       DateTime
+  hasCartActivity Boolean    @default(false)
+  closedAt        DateTime?
+  createdAt       DateTime   @default(now())
 
   @@index([restaurantId, tableNumber])
 }

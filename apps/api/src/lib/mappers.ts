@@ -33,6 +33,7 @@ export function toRestaurantBranding(
     accentColor: r.accentColor,
     currencySymbol: r.currencySymbol,
     logoText: r.logoText,
+    logoImageUrl: r.logoImageUrl ?? null,
     address: r.address,
     ownerUpiId: r.ownerUpiId,
     ownerUpiQrUrl: r.ownerUpiQrUrl,

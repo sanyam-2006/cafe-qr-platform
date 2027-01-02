@@ -688,6 +688,7 @@ const menuItemSchema = z.object({
   price: z.number().positive(),
   isVeg: z.boolean().default(true),
   inStock: z.boolean().default(true),
+  imageUrl: z.string().max(1_500_000).nullable().optional(),
 });
 
 ownerRouter.post('/menu/items', async (req: AuthedRequest, res) => {
@@ -742,6 +743,12 @@ ownerRouter.patch('/menu/items/:itemId', async (req: AuthedRequest, res) => {
       isVeg: typeof req.body?.isVeg === 'boolean' ? req.body.isVeg : existing.isVeg,
       inStock:
         typeof req.body?.inStock === 'boolean' ? req.body.inStock : existing.inStock,
+      imageUrl:
+        req.body?.imageUrl !== undefined
+          ? typeof req.body.imageUrl === 'string' && req.body.imageUrl.trim()
+            ? req.body.imageUrl.trim()
+            : null
+          : existing.imageUrl,
     },
   });
   emitMenuUpdated(req.owner!.restaurantId);
@@ -914,5 +921,27 @@ ownerRouter.patch('/location-settings', async (req: AuthedRequest, res) => {
     },
   });
 
+  res.json({ restaurant: toRestaurantBranding(updated, true) });
+});
+
+ownerRouter.patch('/branding', async (req: AuthedRequest, res) => {
+  const parsed = z
+    .object({
+      logoImageUrl: z.string().max(1_500_000).nullable().optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid restaurant profile photo' });
+    return;
+  }
+
+  const updated = await prisma.restaurant.update({
+    where: { id: req.owner!.restaurantId },
+    data: {
+      logoImageUrl: parsed.data.logoImageUrl || null,
+    },
+  });
+
+  emitMenuUpdated(req.owner!.restaurantId);
   res.json({ restaurant: toRestaurantBranding(updated, true) });
 });

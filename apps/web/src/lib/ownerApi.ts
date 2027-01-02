@@ -161,6 +161,7 @@ export const ownerWebApi = {
       description: string;
       price: number;
       isVeg: boolean;
+      imageUrl?: string | null;
     },
   ) =>
     authedFetch<{ item: MenuItemDTO }>('/api/owner/menu/items', token, {
@@ -172,9 +173,19 @@ export const ownerWebApi = {
       method: 'PATCH',
       body: JSON.stringify({ inStock }),
     }),
+  updateItemImage: (token: string, itemId: string, imageUrl: string | null) =>
+    authedFetch<{ item: MenuItemDTO }>(`/api/owner/menu/items/${itemId}`, token, {
+      method: 'PATCH',
+      body: JSON.stringify({ imageUrl }),
+    }),
   deleteItem: (token: string, itemId: string) =>
     authedFetch<{ deleted: boolean }>(`/api/owner/menu/items/${itemId}`, token, {
       method: 'DELETE',
+    }),
+  updateBranding: (token: string, payload: { logoImageUrl: string | null }) =>
+    authedFetch<{ restaurant: RestaurantBranding }>('/api/owner/branding', token, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
   getAnalytics: (
     token: string,

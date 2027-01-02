@@ -762,5 +762,63 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.ok(printHtml.includes('Table #1'));
     assert.ok(printHtml.includes('<svg'));
     assert.ok(printHtml.includes('http://192.168.1.50:3000/r/brew-haven/t/1'));
+
+    // 10. Scan cart activity permanently unlocks 5m idle limit & owner can update restaurant DP
+    const freshJsonWithToken = freshJson as unknown as {
+      state: string;
+      scanToken: string;
+      hasCartActivity?: boolean;
+    };
+    assert.equal(freshJsonWithToken.hasCartActivity, false);
+
+    const cartUnlockRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan/activity`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': freshJsonWithToken.scanToken,
+        },
+        body: JSON.stringify({
+          scanToken: freshJsonWithToken.scanToken,
+          hasCartActivity: true,
+        }),
+      },
+    );
+    assert.equal(cartUnlockRes.status, 200);
+    const cartUnlockJson = (await cartUnlockRes.json()) as {
+      hasCartActivity: boolean;
+      scanExpiresAt: string;
+    };
+    assert.equal(cartUnlockJson.hasCartActivity, true);
+    assert.ok(
+      new Date(cartUnlockJson.scanExpiresAt).getTime() - Date.now() >
+        60 * 60 * 1000,
+    );
+
+    const brandingRes = await fetch(`${baseUrl}/api/owner/branding`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({
+        logoImageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      }),
+    });
+    assert.equal(brandingRes.status, 200);
+    const brandingJson = (await brandingRes.json()) as {
+      restaurant: { logoImageUrl: string | null };
+    };
+    assert.ok(brandingJson.restaurant.logoImageUrl?.startsWith('data:image/png'));
+
+    await fetch(`${baseUrl}/api/owner/branding`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerToken}`,
+      },
+      body: JSON.stringify({ logoImageUrl: null }),
+    });
   });
 });
