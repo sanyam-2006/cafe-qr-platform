@@ -185,15 +185,41 @@ publicRouter.get(
       (typeof req.query.scanToken === 'string' ? req.query.scanToken : undefined);
     const isAdminPreview = req.query.preview === 'admin';
 
-    const streaks = await prisma.customerStreak.findMany({
-      where: { restaurantId: restaurant.id },
-      orderBy: [
-        { currentStreak: 'desc' },
-        { totalVisits: 'desc' },
-        { lastVisitDate: 'desc' },
-      ],
-      take: 10,
-    });
+    const [streaks, ratedOrders] = await Promise.all([
+      prisma.customerStreak.findMany({
+        where: { restaurantId: restaurant.id },
+        orderBy: [
+          { currentStreak: 'desc' },
+          { totalVisits: 'desc' },
+          { lastVisitDate: 'desc' },
+        ],
+        take: 10,
+      }),
+      prisma.order.findMany({
+        where: {
+          restaurantId: restaurant.id,
+          feedbackRating: { not: null },
+        },
+        select: {
+          id: true,
+          customerName: true,
+          feedbackRating: true,
+          feedbackComment: true,
+          feedbackSubmittedAt: true,
+          updatedAt: true,
+        },
+        orderBy: [{ feedbackSubmittedAt: 'desc' }, { createdAt: 'desc' }],
+        take: 50,
+      }),
+    ]);
+
+    const publicFeedbacks = ratedOrders.map((o) => ({
+      id: o.id,
+      customerName: o.customerName,
+      rating: Math.min(5, Math.max(1, o.feedbackRating ?? 5)),
+      comment: o.feedbackComment ?? null,
+      submittedAt: (o.feedbackSubmittedAt ?? o.updatedAt).toISOString(),
+    }));
 
     if (isAdminPreview) {
       const [categories, items] = await Promise.all([
@@ -214,6 +240,7 @@ publicRouter.get(
         categories,
         items,
         streaks: streaks.map((s) => toStreakDTO(s, false)),
+        feedbacks: publicFeedbacks,
         scanToken: 'admin-preview',
         scanExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       });
@@ -268,6 +295,7 @@ publicRouter.get(
           table: toDiningTableDTO(table),
           order: toOrderDTO(matchingOrder, restaurant.name),
           streaks: streaks.map((s) => toStreakDTO(s, false)),
+          feedbacks: publicFeedbacks,
         });
         return;
       }
@@ -346,6 +374,7 @@ publicRouter.get(
       categories,
       items,
       streaks: streaks.map((s) => toStreakDTO(s, false)),
+      feedbacks: publicFeedbacks,
       scanToken: activeScanSession.token,
       scanExpiresAt: activeScanSession.expiresAt.toISOString(),
       hasCartActivity: activeScanSession.hasCartActivity,

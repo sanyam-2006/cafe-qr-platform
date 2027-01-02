@@ -23,6 +23,7 @@ import {
   ReceiptText,
   ShoppingBag,
   Smartphone,
+  Star,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -45,6 +46,7 @@ import {
 } from '@/lib/api';
 import { LiveOrderTracker } from './LiveOrderTracker';
 import { OrderReceiptModal } from './OrderReceiptModal';
+import { PublicFeedbackList } from './PublicFeedbackList';
 import { StreakLeaderboard } from './StreakLeaderboard';
 
 declare global {
@@ -180,7 +182,7 @@ export function TableOrderingView({
   );
   const [loading, setLoading] = useState(!initialScanState);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'menu' | 'streaks'>('menu');
+  const [activeTab, setActiveTab] = useState<'menu' | 'streaks' | 'feedback'>('menu');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
 
   const [cart, setCart] = useState<Record<string, number>>({});
@@ -1112,6 +1114,7 @@ export function TableOrderingView({
           restaurant={restaurant}
           order={scanState.order}
           streaks={scanState.streaks}
+          feedbacks={scanState.feedbacks ?? []}
           sessionToken={
             typeof window !== 'undefined'
               ? window.localStorage.getItem(getSessionStorageKey(slug, tableNumber)) || ''
@@ -1248,35 +1251,51 @@ export function TableOrderingView({
             </button>
           )}
 
-          {/* Section Switcher: Menu vs Top Regular Customer Streak */}
-          <div className="mb-4 grid grid-cols-2 gap-2 rounded-2xl bg-stone-200/70 p-1">
+          {/* Section Switcher: Menu vs Top Regular Customer Streak vs Feedback */}
+          <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-2xl bg-stone-200/70 p-1">
             <button
               onClick={() => setActiveTab('menu')}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${
                 activeTab === 'menu'
                   ? 'bg-white text-stone-900 shadow-sm'
                   : 'text-stone-600'
               }`}
             >
-              <UtensilsCrossed className="h-4 w-4" />
+              <UtensilsCrossed className="h-4 w-4 shrink-0" />
               Fresh Menu
             </button>
             <button
               onClick={() => setActiveTab('streaks')}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${
                 activeTab === 'streaks'
                   ? 'bg-white text-stone-900 shadow-sm'
                   : 'text-stone-600'
               }`}
             >
-              <Flame className="h-4 w-4 text-amber-600" />
-              Top Regular Streak
+              <Flame className="h-4 w-4 shrink-0 text-amber-600" />
+              Top Streaks
+            </button>
+            <button
+              onClick={() => setActiveTab('feedback')}
+              className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold transition sm:text-sm ${
+                activeTab === 'feedback'
+                  ? 'bg-white text-stone-900 shadow-sm'
+                  : 'text-stone-600'
+              }`}
+            >
+              <Star className="h-4 w-4 shrink-0 text-amber-500" />
+              Feedback{(scanState.feedbacks?.length ?? 0) > 0 ? ` (${scanState.feedbacks!.length})` : ''}
             </button>
           </div>
 
           {activeTab === 'streaks' ? (
             <StreakLeaderboard
               streaks={scanState.streaks}
+              accentColor={restaurant.accentColor}
+            />
+          ) : activeTab === 'feedback' ? (
+            <PublicFeedbackList
+              feedbacks={scanState.feedbacks ?? []}
               accentColor={restaurant.accentColor}
             />
           ) : (

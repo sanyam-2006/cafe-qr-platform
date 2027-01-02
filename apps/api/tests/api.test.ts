@@ -552,13 +552,34 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(brewInAdmin?.averageRating, 5);
     assert.ok((brewInAdmin?.feedbackCount ?? 0) >= 1);
 
-    // Clean up extra online test order
-    await prisma.orderItem.deleteMany({ where: { orderId: onlineJson.order.id } });
-    await prisma.order.deleteMany({ where: { id: onlineJson.order.id } });
+    // Free Table 6 before customer re-scan while keeping UPI Guest's feedback order in DB
     await prisma.diningTable.updateMany({
       where: { activeOrderId: onlineJson.order.id },
       data: { status: 'AVAILABLE', activeOrderId: null, activeSessionToken: null },
     });
+
+    // Public scan returns all restaurant feedback with ONLY customer name, rating, and description (no mobile/amount)
+    const publicFeedbackScan = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+    );
+    assert.equal(publicFeedbackScan.status, 200);
+    const publicFeedbackJson = (await publicFeedbackScan.json()) as {
+      state: string;
+      feedbacks?: Array<Record<string, unknown>>;
+    };
+    assert.equal(publicFeedbackJson.state, 'AVAILABLE');
+    assert.ok(Array.isArray(publicFeedbackJson.feedbacks));
+    assert.ok(publicFeedbackJson.feedbacks!.length >= 1);
+    const latestPublicFb = publicFeedbackJson.feedbacks![0];
+    assert.equal(latestPublicFb.customerName, 'UPI Guest');
+    assert.equal(latestPublicFb.rating, 5);
+    assert.ok('comment' in latestPublicFb);
+    assert.equal(latestPublicFb.customerMobile, undefined);
+    assert.equal(latestPublicFb.totalAmount, undefined);
+
+    // Clean up extra online test order
+    await prisma.orderItem.deleteMany({ where: { orderId: onlineJson.order.id } });
+    await prisma.order.deleteMany({ where: { id: onlineJson.order.id } });
 
     // 6d3. 30m Geofence security check blocks outside orders and allows inside orders
     const setLocRes = await fetch(`${baseUrl}/api/owner/location-settings`, {

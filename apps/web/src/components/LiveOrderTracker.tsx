@@ -5,6 +5,7 @@ import {
   formatCurrency,
   type CustomerStreakDTO,
   type OrderDTO,
+  type PublicFeedbackItemDTO,
   type RestaurantBranding,
   type SessionClosedReason,
 } from '@cafe-qr/shared';
@@ -12,6 +13,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Flame,
   ReceiptText,
   Star,
   Users,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import { closeFeedbackSession, submitOrderFeedback } from '@/lib/api';
 import { OrderReceiptModal } from './OrderReceiptModal';
+import { PublicFeedbackList } from './PublicFeedbackList';
 import { StreakLeaderboard } from './StreakLeaderboard';
 
 interface LiveOrderTrackerProps {
@@ -26,6 +29,7 @@ interface LiveOrderTrackerProps {
   restaurant: RestaurantBranding;
   order: OrderDTO;
   streaks: CustomerStreakDTO[];
+  feedbacks?: PublicFeedbackItemDTO[];
   sessionToken: string;
   onSessionClosed: (reason: SessionClosedReason, message: string) => void;
 }
@@ -53,11 +57,13 @@ export function LiveOrderTracker({
   restaurant,
   order,
   streaks,
+  feedbacks = [],
   sessionToken,
   onSessionClosed,
 }: LiveOrderTrackerProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [receiptOpen, setReceiptOpen] = useState(false);
+  const [communityTab, setCommunityTab] = useState<'streaks' | 'feedback'>('streaks');
 
   // 5-Star Feedback Popup + 1-minute inactivity auto-close
   const [rating, setRating] = useState<number>(0);
@@ -561,7 +567,46 @@ export function LiveOrderTracker({
         </div>
       )}
 
-      <StreakLeaderboard streaks={streaks} accentColor={restaurant.accentColor} />
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-stone-200/70 p-1">
+          <button
+            type="button"
+            onClick={() => setCommunityTab('streaks')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+              communityTab === 'streaks'
+                ? 'bg-white text-stone-900 shadow-sm'
+                : 'text-stone-600'
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5 text-amber-600" />
+            Top Regular Streak
+          </button>
+          <button
+            type="button"
+            onClick={() => setCommunityTab('feedback')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+              communityTab === 'feedback'
+                ? 'bg-white text-stone-900 shadow-sm'
+                : 'text-stone-600'
+            }`}
+          >
+            <Star className="h-3.5 w-3.5 text-amber-500" />
+            Feedback{feedbacks.length > 0 ? ` (${feedbacks.length})` : ''}
+          </button>
+        </div>
+
+        {communityTab === 'feedback' ? (
+          <PublicFeedbackList
+            feedbacks={feedbacks}
+            accentColor={restaurant.accentColor}
+          />
+        ) : (
+          <StreakLeaderboard
+            streaks={streaks}
+            accentColor={restaurant.accentColor}
+          />
+        )}
+      </div>
     </div>
   );
 }

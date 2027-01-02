@@ -170,6 +170,14 @@ export interface RestaurantFeedbackSummaryDTO {
   responses: FeedbackEntryDTO[];
 }
 
+export interface PublicFeedbackItemDTO {
+  id: string;
+  customerName: string;
+  rating: number;
+  comment: string | null;
+  submittedAt: string;
+}
+
 export type SessionClosedReason =
   | 'SCAN_EXPIRED'
   | 'FEEDBACK_TIMEOUT'
@@ -184,6 +192,7 @@ export type TableScanState =
       categories: MenuCategoryDTO[];
       items: MenuItemDTO[];
       streaks: CustomerStreakDTO[];
+      feedbacks?: PublicFeedbackItemDTO[];
       scanToken: string;
       scanExpiresAt: string;
       hasCartActivity?: boolean;
@@ -194,6 +203,7 @@ export type TableScanState =
       table: DiningTableDTO;
       order: OrderDTO;
       streaks: CustomerStreakDTO[];
+      feedbacks?: PublicFeedbackItemDTO[];
     }
   | {
       state: 'RESERVED';
