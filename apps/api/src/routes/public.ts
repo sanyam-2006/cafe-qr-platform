@@ -366,16 +366,21 @@ function buildUpiPaymentDetails(params: {
   const rawQr = params.ownerUpiQrUrl?.trim() || '';
 
   // 1. If the owner uploaded an actual QR image (data:image/... or image URL), preserve it verbatim
-  // rather than replacing it with an unverified synthetic personal-VPA QR.
+  // while still providing the clean upi://pay link with order amount for payment app launch if ownerUpiId exists.
   if (rawQr && !rawQr.toLowerCase().startsWith('upi://pay')) {
     const cleanVpa = params.ownerUpiId?.trim();
-    const fallbackUri = cleanVpa
-      ? `upi://pay?${encodeUpiParams([
+    const uriEntries: Array<[string, string]> = cleanVpa
+      ? [
           ['pa', cleanVpa],
           ['pn', cleanName],
+          ...(typeof params.totalAmount === 'number' && params.totalAmount > 0
+            ? ([['am', params.totalAmount.toFixed(2)]] as Array<[string, string]>)
+            : []),
           ['cu', 'INR'],
-        ])}`
-      : null;
+          ['tn', cleanNote],
+        ]
+      : [];
+    const fallbackUri = cleanVpa ? `upi://pay?${encodeUpiParams(uriEntries)}` : null;
     return {
       upiUri: fallbackUri,
       isMerchantQr: false,
@@ -408,49 +413,40 @@ function buildUpiPaymentDetails(params: {
       return { upiUri: null, isMerchantQr: false, directImageDataUrl: null };
     }
 
-    if (isMerchantQr) {
-      const merged = new URLSearchParams(search);
-      merged.set('pa', vpa);
-      merged.set('pn', payeeName);
-      if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
-        merged.set('am', params.totalAmount.toFixed(2));
-      }
-      merged.set('cu', 'INR');
-      merged.set('tn', cleanNote);
-      const entries: Array<[string, string]> = [];
-      merged.forEach((value, key) => entries.push([key, value]));
-      return {
-        upiUri: `upi://pay?${encodeUpiParams(entries)}`,
-        isMerchantQr: true,
-        directImageDataUrl: null,
-      };
+    const merged = new URLSearchParams(search);
+    merged.set('pa', vpa);
+    merged.set('pn', payeeName);
+    if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
+      merged.set('am', params.totalAmount.toFixed(2));
     }
-
-    // Unsigned personal UPI QR: omit `am`/`tn` so NPCI treats it as a valid static QR scan
-    // instead of blocking it as an unverified P2P web-intent with fixed amount.
+    merged.set('cu', 'INR');
+    merged.set('tn', cleanNote);
+    const entries: Array<[string, string]> = [];
+    merged.forEach((value, key) => entries.push([key, value]));
     return {
-      upiUri: `upi://pay?${encodeUpiParams([
-        ['pa', vpa],
-        ['pn', payeeName],
-        ['cu', 'INR'],
-      ])}`,
-      isMerchantQr: false,
+      upiUri: `upi://pay?${encodeUpiParams(entries)}`,
+      isMerchantQr,
       directImageDataUrl: null,
     };
   }
 
-  // 3. Only a personal/plain UPI ID was configured: generate a clean static UPI QR (no unverified web-intent `am`)
+  // 3. Only a UPI ID was configured: embed exact order amount & keep `@` unencoded in `pa`
   const cleanVpa = params.ownerUpiId?.trim();
   if (!cleanVpa) {
     return { upiUri: null, isMerchantQr: false, directImageDataUrl: null };
   }
 
+  const entries: Array<[string, string]> = [
+    ['pa', cleanVpa],
+    ['pn', cleanName],
+  ];
+  if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
+    entries.push(['am', params.totalAmount.toFixed(2)]);
+  }
+  entries.push(['cu', 'INR'], ['tn', cleanNote]);
+
   return {
-    upiUri: `upi://pay?${encodeUpiParams([
-      ['pa', cleanVpa],
-      ['pn', cleanName],
-      ['cu', 'INR'],
-    ])}`,
+    upiUri: `upi://pay?${encodeUpiParams(entries)}`,
     isMerchantQr: false,
     directImageDataUrl: null,
   };
