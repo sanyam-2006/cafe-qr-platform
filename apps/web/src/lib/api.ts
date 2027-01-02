@@ -34,6 +34,10 @@ export function getSessionStorageKey(slug: string, tableNumber: number): string 
   return `cafe_qr_session:${slug}:${tableNumber}`;
 }
 
+export function getScanStorageKey(slug: string, tableNumber: number): string {
+  return `cafe_qr_scan:${slug}:${tableNumber}`;
+}
+
 export function getLastReceiptStorageKey(
   slug: string,
   tableNumber: number,
@@ -55,10 +59,14 @@ export async function scanTableQr(
   tableNumber: number,
   sessionToken?: string | null,
   timeoutMs?: number,
+  scanToken?: string | null,
 ): Promise<TableScanState> {
   const headers: Record<string, string> = {};
   if (sessionToken) {
     headers['x-table-session'] = sessionToken;
+  }
+  if (scanToken) {
+    headers['x-scan-token'] = scanToken;
   }
   const controller = timeoutMs ? new AbortController() : null;
   const timer = controller
@@ -99,13 +107,16 @@ export async function createRazorpayUpiOrder(
   slug: string,
   tableNumber: number,
   items: Array<{ menuItemId: string; quantity: number }>,
+  scanToken?: string | null,
 ): Promise<RazorpayInitResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (scanToken) headers['x-scan-token'] = scanToken;
   const res = await fetch(
     `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/razorpay-order`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items }),
+      headers,
+      body: JSON.stringify({ items, scanToken: scanToken ?? undefined }),
     },
   );
   if (!res.ok) {
@@ -130,13 +141,16 @@ export async function placeCustomerOrder(
     razorpaySignature?: string;
     items: Array<{ menuItemId: string; quantity: number }>;
   },
+  scanToken?: string | null,
 ): Promise<{ sessionToken: string; order: OrderDTO }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (scanToken) headers['x-scan-token'] = scanToken;
   const res = await fetch(
     `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/orders`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      headers,
+      body: JSON.stringify({ ...payload, scanToken: scanToken ?? undefined }),
     },
   );
   if (!res.ok) {
@@ -144,6 +158,70 @@ export async function placeCustomerOrder(
     throw new Error(body.error || 'Could not place order');
   }
   return (await res.json()) as { sessionToken: string; order: OrderDTO };
+}
+
+export async function closeTableScanSession(
+  slug: string,
+  tableNumber: number,
+  scanToken: string,
+): Promise<void> {
+  await fetch(
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/tables/${tableNumber}/scan/close`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-scan-token': scanToken,
+      },
+      body: JSON.stringify({ scanToken }),
+    },
+  ).catch(() => undefined);
+}
+
+export async function submitOrderFeedback(
+  slug: string,
+  orderId: string,
+  sessionToken: string,
+  payload: { rating: number; comment?: string },
+): Promise<{ closed: boolean; order: OrderDTO }> {
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderId)}/feedback`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-table-session': sessionToken,
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    closed?: boolean;
+    order?: OrderDTO;
+  };
+  if (!res.ok || !body.order) {
+    throw new Error(body.error || 'Could not submit feedback');
+  }
+  return { closed: Boolean(body.closed), order: body.order };
+}
+
+export async function closeFeedbackSession(
+  slug: string,
+  orderId: string,
+  sessionToken: string,
+): Promise<void> {
+  await fetch(
+    `${getApiBaseUrl()}/api/public/restaurants/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderId)}/feedback/close`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-table-session': sessionToken,
+      },
+      body: JSON.stringify({ sessionToken }),
+    },
+  ).catch(() => undefined);
 }
 
 export async function fetchOrderReceipt(

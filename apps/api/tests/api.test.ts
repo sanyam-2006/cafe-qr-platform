@@ -154,6 +154,9 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       await prisma.customerStreak.deleteMany({
         where: { restaurantId: brew.id, customerMobile: '9998887776' },
       });
+      await prisma.tableScanSession.deleteMany({
+        where: { restaurantId: brew.id, tableNumber: 6 },
+      });
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await prisma.$disconnect();
@@ -177,22 +180,47 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     ownerToken = loginJson.token;
     const brewRestaurantId = loginJson.restaurant.id;
 
-    // 1. Scan Table 6 when available
+    // 1. Scan Table 6 when available -> receives 10-minute scanToken
     const scan1 = await fetch(`${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`);
     assert.equal(scan1.status, 200);
     const scan1Json = (await scan1.json()) as {
       state: string;
       items: Array<{ id: string }>;
+      scanToken: string;
+      scanExpiresAt: string;
     };
     assert.equal(scan1Json.state, 'AVAILABLE');
+    assert.ok(scan1Json.scanToken);
+    assert.ok(scan1Json.scanExpiresAt);
     menuItemId = scan1Json.items[0].id;
 
-    // 2. Customer places Cash order without login
-    const orderRes = await fetch(
+    // Order without valid scanToken is rejected with 410
+    const missingScanOrderRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Blocked Guest',
+          customerMobile: '9998887776',
+          adultsCount: 1,
+          childrenCount: 0,
+          paymentSource: 'CASH',
+          items: [{ menuItemId, quantity: 1 }],
+        }),
+      },
+    );
+    assert.equal(missingScanOrderRes.status, 410);
+
+    // 2. Customer places Cash order without login using active scanToken
+    const orderRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scan1Json.scanToken,
+        },
         body: JSON.stringify({
           customerName: 'Test Guest',
           customerMobile: '9998887776',
@@ -309,12 +337,21 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
     assert.equal(adminExcelBuf[0], 0x50);
     assert.equal(adminExcelBuf[1], 0x4b);
 
-    // 6c. Razorpay UPI order creation returns DEMO payload + upiUri when keys are unset
+    // 6c. Scan table 6 again for Online QR flow -> gets fresh scanToken
+    const scan2 = await fetch(`${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`);
+    assert.equal(scan2.status, 200);
+    const scan2Json = (await scan2.json()) as { scanToken: string };
+    assert.ok(scan2Json.scanToken);
+
+    // Razorpay UPI order creation returns DEMO payload + upiUri when keys are unset
     const rzpRes = await fetch(
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/razorpay-order`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scan2Json.scanToken,
+        },
         body: JSON.stringify({ items: [{ menuItemId, quantity: 1 }] }),
       },
     );
@@ -334,7 +371,10 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       `${baseUrl}/api/public/restaurants/brew-haven/tables/6/orders`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': scan2Json.scanToken,
+        },
         body: JSON.stringify({
           customerName: 'UPI Guest',
           customerMobile: '9998887776',
@@ -395,6 +435,76 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       { headers: { 'x-table-session': onlineJson.sessionToken } },
     );
     assert.equal(verifiedReceiptRes.status, 200);
+
+    // 6d2. Owner sets READY ("Order is being served"), customer submits 5-star feedback, session closes, & ratings appear in Owner/Admin APIs
+    const readyRes = await fetch(
+      `${baseUrl}/api/owner/orders/${onlineJson.order.id}/status`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({ orderStatus: 'READY' }),
+      },
+    );
+    assert.equal(readyRes.status, 200);
+
+    const feedbackRes = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/orders/${onlineJson.order.id}/feedback`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-table-session': onlineJson.sessionToken,
+        },
+        body: JSON.stringify({ rating: 5, comment: 'Great coffee and service!' }),
+      },
+    );
+    assert.equal(feedbackRes.status, 200);
+    const feedbackJson = (await feedbackRes.json()) as {
+      closed: boolean;
+      order: { feedbackRating: number };
+    };
+    assert.equal(feedbackJson.closed, true);
+    assert.equal(feedbackJson.order.feedbackRating, 5);
+
+    const scanAfterFeedback = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/scan`,
+      { headers: { 'x-table-session': onlineJson.sessionToken } },
+    );
+    const scanAfterJson = (await scanAfterFeedback.json()) as {
+      state: string;
+      reason: string;
+    };
+    assert.equal(scanAfterJson.state, 'CLOSED');
+    assert.equal(scanAfterJson.reason, 'FEEDBACK_SUBMITTED');
+
+    const ownerFeedbackRes = await fetch(`${baseUrl}/api/owner/feedback`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.equal(ownerFeedbackRes.status, 200);
+    const ownerFeedbackJson = (await ownerFeedbackRes.json()) as {
+      averageRating: number;
+      totalResponses: number;
+    };
+    assert.ok(ownerFeedbackJson.totalResponses >= 1);
+    assert.equal(ownerFeedbackJson.averageRating, 5);
+
+    const adminListRes = await fetch(`${baseUrl}/api/admin/restaurants`, {
+      headers: {
+        'x-super-admin-key': process.env.SUPER_ADMIN_KEY || 'super-admin-dev-key',
+      },
+    });
+    assert.equal(adminListRes.status, 200);
+    const adminListJson = (await adminListRes.json()) as {
+      restaurants: Array<{ restaurantCode: string; averageRating: number | null; feedbackCount: number }>;
+    };
+    const brewInAdmin = adminListJson.restaurants.find(
+      (r) => r.restaurantCode === 'RST-1001',
+    );
+    assert.equal(brewInAdmin?.averageRating, 5);
+    assert.ok((brewInAdmin?.feedbackCount ?? 0) >= 1);
 
     // Clean up extra online test order
     await prisma.orderItem.deleteMany({ where: { orderId: onlineJson.order.id } });

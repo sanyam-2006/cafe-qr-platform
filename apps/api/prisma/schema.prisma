@@ -36,6 +36,20 @@ model Restaurant {
   orders         Order[]
   streaks        CustomerStreak[]
   pushDevices    PushDevice[]
+  scanSessions   TableScanSession[]
+}
+
+model TableScanSession {
+  id           String     @id @default(cuid())
+  restaurantId String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  tableNumber  Int
+  token        String     @unique
+  expiresAt    DateTime
+  closedAt     DateTime?
+  createdAt    DateTime   @default(now())
+
+  @@index([restaurantId, tableNumber])
 }
 
 model OwnerUser {
@@ -124,6 +138,11 @@ model Order {
   etaMinutes     Int?
   etaReadyAt     DateTime?
   etaNote        String?
+  feedbackRating      Int?
+  feedbackComment     String?
+  feedbackPromptedAt  DateTime?
+  feedbackSubmittedAt DateTime?
+  feedbackClosedAt    DateTime?
   totalAmount    Float
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt

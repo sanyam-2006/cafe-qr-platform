@@ -18,11 +18,13 @@ import {
 } from '../lib/razorpay';
 import {
   emitOrderCreated,
+  emitOrderUpdated,
   emitStreaksUpdated,
   emitTableUpdated,
 } from '../realtime/socket';
 
 export const publicRouter = Router();
+const SCAN_WINDOW_MS = 10 * 60 * 1000; // 10 minutes per QR scan
 
 const orderItemsInputSchema = z
   .array(
@@ -125,6 +127,9 @@ publicRouter.get(
     const sessionToken =
       req.header('x-table-session') ||
       (typeof req.query.session === 'string' ? req.query.session : undefined);
+    const scanToken =
+      req.header('x-scan-token') ||
+      (typeof req.query.scanToken === 'string' ? req.query.scanToken : undefined);
 
     const streaks = await prisma.customerStreak.findMany({
       where: { restaurantId: restaurant.id },
@@ -147,6 +152,19 @@ publicRouter.get(
           include: { items: true },
         });
         if (activeOrder) {
+          if (activeOrder.feedbackSubmittedAt || activeOrder.feedbackClosedAt) {
+            res.json({
+              state: 'CLOSED',
+              restaurant: toRestaurantBranding(restaurant),
+              reason: activeOrder.feedbackSubmittedAt
+                ? 'FEEDBACK_SUBMITTED'
+                : 'FEEDBACK_TIMEOUT',
+              message: activeOrder.feedbackSubmittedAt
+                ? 'Thank you for your feedback! Your session has been closed.'
+                : 'Feedback page closed after 1 minute of inactivity. Please scan the table QR at the café to start a new order.',
+            });
+            return;
+          }
           res.json({
             state: 'ACTIVE_SESSION',
             restaurant: toRestaurantBranding(restaurant),
@@ -167,6 +185,46 @@ publicRouter.get(
       return;
     }
 
+    const now = new Date();
+    let activeScanSession;
+    if (scanToken) {
+      const existingScan = await prisma.tableScanSession.findUnique({
+        where: { token: scanToken },
+      });
+      if (
+        !existingScan ||
+        existingScan.restaurantId !== restaurant.id ||
+        existingScan.tableNumber !== tableNumber ||
+        existingScan.closedAt !== null ||
+        existingScan.expiresAt <= now
+      ) {
+        if (existingScan && existingScan.closedAt === null && existingScan.expiresAt <= now) {
+          await prisma.tableScanSession.update({
+            where: { id: existingScan.id },
+            data: { closedAt: now },
+          });
+        }
+        res.json({
+          state: 'CLOSED',
+          restaurant: toRestaurantBranding(restaurant),
+          reason: 'SCAN_EXPIRED',
+          message:
+            'Your 10-minute QR scan window has ended without placing an order. Please scan the table QR code at the café again.',
+        });
+        return;
+      }
+      activeScanSession = existingScan;
+    } else {
+      activeScanSession = await prisma.tableScanSession.create({
+        data: {
+          restaurantId: restaurant.id,
+          tableNumber,
+          token: crypto.randomUUID(),
+          expiresAt: new Date(now.getTime() + SCAN_WINDOW_MS),
+        },
+      });
+    }
+
     const [categories, items] = await Promise.all([
       prisma.menuCategory.findMany({
         where: { restaurantId: restaurant.id },
@@ -185,6 +243,8 @@ publicRouter.get(
       categories,
       items,
       streaks: streaks.map((s) => toStreakDTO(s, false)),
+      scanToken: activeScanSession.token,
+      scanExpiresAt: activeScanSession.expiresAt.toISOString(),
     });
   },
 );
@@ -313,6 +373,34 @@ publicRouter.post(
       return;
     }
 
+    const scanToken =
+      req.header('x-scan-token') ||
+      (typeof req.body?.scanToken === 'string' ? req.body.scanToken : undefined);
+    const now = new Date();
+    const scanSession = scanToken
+      ? await prisma.tableScanSession.findUnique({ where: { token: scanToken } })
+      : null;
+    if (
+      !scanSession ||
+      scanSession.restaurantId !== restaurant.id ||
+      scanSession.tableNumber !== tableNumber ||
+      scanSession.closedAt !== null ||
+      scanSession.expiresAt <= now
+    ) {
+      if (scanSession && scanSession.closedAt === null && scanSession.expiresAt <= now) {
+        await prisma.tableScanSession.update({
+          where: { id: scanSession.id },
+          data: { closedAt: now },
+        });
+      }
+      res.status(410).json({
+        error:
+          'Your 10-minute QR scan session has expired. Please scan the table QR code at the café again.',
+        code: 'SCAN_EXPIRED',
+      });
+      return;
+    }
+
     const requestedIds = parsed.data.items.map((i) => i.menuItemId);
     const menuItems = await prisma.menuItem.findMany({
       where: { restaurantId: restaurant.id, id: { in: requestedIds }, inStock: true },
@@ -389,6 +477,34 @@ publicRouter.post(
     }
     if (restaurant.isPaused) {
       res.status(403).json({ error: 'Ordering is temporarily paused for this restaurant' });
+      return;
+    }
+
+    const scanToken =
+      req.header('x-scan-token') ||
+      (typeof req.body?.scanToken === 'string' ? req.body.scanToken : undefined);
+    const now = new Date();
+    const scanSession = scanToken
+      ? await prisma.tableScanSession.findUnique({ where: { token: scanToken } })
+      : null;
+    if (
+      !scanSession ||
+      scanSession.restaurantId !== restaurant.id ||
+      scanSession.tableNumber !== tableNumber ||
+      scanSession.closedAt !== null ||
+      scanSession.expiresAt <= now
+    ) {
+      if (scanSession && scanSession.closedAt === null && scanSession.expiresAt <= now) {
+        await prisma.tableScanSession.update({
+          where: { id: scanSession.id },
+          data: { closedAt: now },
+        });
+      }
+      res.status(410).json({
+        error:
+          'Your 10-minute QR scan session has expired. Please scan the table QR code at the café again.',
+        code: 'SCAN_EXPIRED',
+      });
       return;
     }
 
@@ -507,6 +623,11 @@ publicRouter.post(
           },
         });
 
+        await tx.tableScanSession.update({
+          where: { id: scanSession.id },
+          data: { closedAt: new Date() },
+        });
+
         await recordCustomerVisitStreak(tx, {
           restaurantId: restaurant.id,
           customerName: parsed.data.customerName,
@@ -618,6 +739,123 @@ publicRouter.get(
       restaurant: toRestaurantBranding(restaurant),
       order: toOrderDTO(order, restaurant.name),
     });
+  },
+);
+
+publicRouter.post(
+  '/restaurants/:slug/tables/:tableNumber/scan/close',
+  async (req, res) => {
+    const scanToken =
+      req.header('x-scan-token') ||
+      (typeof req.body?.scanToken === 'string' ? req.body.scanToken : undefined);
+    if (!scanToken) {
+      res.json({ closed: true });
+      return;
+    }
+    await prisma.tableScanSession.updateMany({
+      where: { token: scanToken, closedAt: null },
+      data: { closedAt: new Date() },
+    });
+    res.json({ closed: true });
+  },
+);
+
+const feedbackSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(400).optional(),
+});
+
+publicRouter.post(
+  '/restaurants/:slug/orders/:orderId/feedback',
+  async (req, res) => {
+    const sessionToken =
+      req.header('x-table-session') ||
+      (typeof req.body?.sessionToken === 'string' ? req.body.sessionToken : undefined);
+
+    const parsed = feedbackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please choose a rating between 1 and 5 stars' });
+      return;
+    }
+
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { slug: String(req.params.slug) },
+    });
+    if (!restaurant) {
+      res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+
+    const order = await prisma.order.findFirst({
+      where: {
+        id: String(req.params.orderId),
+        restaurantId: restaurant.id,
+      },
+      include: { items: true },
+    });
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (!sessionToken || order.sessionToken !== sessionToken) {
+      res.status(403).json({ error: 'Invalid session token' });
+      return;
+    }
+
+    const now = new Date();
+    const updated = await prisma.order.update({
+      where: { id: order.id },
+      data: {
+        feedbackRating: parsed.data.rating,
+        feedbackComment: parsed.data.comment || null,
+        feedbackSubmittedAt: order.feedbackSubmittedAt ?? now,
+        feedbackClosedAt: order.feedbackClosedAt ?? now,
+      },
+      include: { items: true },
+    });
+
+    const orderDTO = toOrderDTO(updated, restaurant.name);
+    emitOrderUpdated(orderDTO);
+    res.json({ closed: true, order: orderDTO });
+  },
+);
+
+publicRouter.post(
+  '/restaurants/:slug/orders/:orderId/feedback/close',
+  async (req, res) => {
+    const sessionToken =
+      req.header('x-table-session') ||
+      (typeof req.body?.sessionToken === 'string' ? req.body.sessionToken : undefined);
+
+    const restaurant = await prisma.restaurant.findUnique({
+      where: { slug: String(req.params.slug) },
+    });
+    if (!restaurant) {
+      res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+
+    const order = await prisma.order.findFirst({
+      where: {
+        id: String(req.params.orderId),
+        restaurantId: restaurant.id,
+      },
+      include: { items: true },
+    });
+    if (!order || !sessionToken || order.sessionToken !== sessionToken) {
+      res.status(403).json({ error: 'Invalid session token' });
+      return;
+    }
+
+    const updated = await prisma.order.update({
+      where: { id: order.id },
+      data: {
+        feedbackClosedAt: order.feedbackClosedAt ?? new Date(),
+      },
+      include: { items: true },
+    });
+    emitOrderUpdated(toOrderDTO(updated, restaurant.name));
+    res.json({ closed: true });
   },
 );
 

@@ -21,6 +21,7 @@ import type {
 export function toRestaurantBranding(
   r: Restaurant,
   includePrivateUpiFields = false,
+  ratingMeta?: { averageRating: number | null; feedbackCount: number },
 ): RestaurantBranding {
   return {
     id: r.id,
@@ -37,6 +38,12 @@ export function toRestaurantBranding(
     ownerUpiQrUrl: r.ownerUpiQrUrl,
     isPaused: r.isPaused,
     pausedAt: r.pausedAt ? r.pausedAt.toISOString() : null,
+    ...(ratingMeta
+      ? {
+          averageRating: ratingMeta.averageRating,
+          feedbackCount: ratingMeta.feedbackCount,
+        }
+      : {}),
     ...(includePrivateUpiFields
       ? {
           razorpayAccountId: r.razorpayAccountId,
@@ -80,6 +87,17 @@ export function toOrderDTO(
     etaMinutes: o.etaMinutes,
     etaReadyAt: o.etaReadyAt ? o.etaReadyAt.toISOString() : null,
     etaNote: o.etaNote,
+    feedbackRating: o.feedbackRating ?? null,
+    feedbackComment: o.feedbackComment ?? null,
+    feedbackPromptedAt: o.feedbackPromptedAt
+      ? o.feedbackPromptedAt.toISOString()
+      : null,
+    feedbackSubmittedAt: o.feedbackSubmittedAt
+      ? o.feedbackSubmittedAt.toISOString()
+      : null,
+    feedbackClosedAt: o.feedbackClosedAt
+      ? o.feedbackClosedAt.toISOString()
+      : null,
     totalAmount: o.totalAmount,
     items: o.items.map((item) => ({
       id: item.id,

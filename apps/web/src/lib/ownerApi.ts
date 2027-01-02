@@ -9,6 +9,7 @@ import type {
   OrderStatus,
   OwnerPayoutSettings,
   RestaurantBranding,
+  RestaurantFeedbackSummaryDTO,
 } from '@cafe-qr/shared';
 import { getApiBaseUrl } from './api';
 
@@ -22,6 +23,7 @@ export interface DateFilterParams {
   date?: string;
   from?: string;
   to?: string;
+  all?: boolean;
 }
 
 export const OWNER_SESSION_STORAGE_KEY = 'cafe_qr_owner_web_session';
@@ -180,6 +182,7 @@ export const ownerWebApi = {
     filter?: DateFilterParams,
   ) => {
     const qs = new URLSearchParams({ period });
+    if (filter?.all) qs.set('all', '1');
     if (filter?.date) qs.set('date', filter.date);
     if (filter?.from) qs.set('from', filter.from);
     if (filter?.to) qs.set('to', filter.to);
@@ -190,6 +193,8 @@ export const ownerWebApi = {
   },
   getStreaks: (token: string) =>
     authedFetch<{ streaks: CustomerStreakDTO[] }>('/api/owner/streaks', token),
+  getFeedback: (token: string) =>
+    authedFetch<RestaurantFeedbackSummaryDTO>('/api/owner/feedback', token),
   updatePayoutSettings: (token: string, payload: OwnerPayoutSettings) =>
     authedFetch<{ restaurant: RestaurantBranding }>(
       '/api/owner/payout-settings',
@@ -202,6 +207,7 @@ export const ownerWebApi = {
     filter?: DateFilterParams,
   ) => {
     const qs = new URLSearchParams({ period, token });
+    if (filter?.all) qs.set('all', '1');
     if (filter?.date) qs.set('date', filter.date);
     if (filter?.from) qs.set('from', filter.from);
     if (filter?.to) qs.set('to', filter.to);

@@ -17,6 +17,7 @@ import {
   PlayCircle,
   Plus,
   Printer,
+  Star,
   Store,
   Trash2,
   X,
@@ -46,6 +47,7 @@ export default function SuperAdminPage() {
     useState<AdminRestaurant | null>(null);
   const [dashPeriod, setDashPeriod] = useState<AnalyticsPeriod>('daily');
   const [dashDate, setDashDate] = useState('');
+  const [dashAllTime, setDashAllTime] = useState(false);
   const [dashSummary, setDashSummary] = useState<AnalyticsSummaryDTO | null>(null);
 
   const [name, setName] = useState('');
@@ -77,8 +79,14 @@ export default function SuperAdminPage() {
   }, [adminKey]);
 
   const loadRestaurantDashboard = useCallback(
-    async (restId: string, period: AnalyticsPeriod, date: string) => {
+    async (
+      restId: string,
+      period: AnalyticsPeriod,
+      date: string,
+      allTime = false,
+    ) => {
       const qs = new URLSearchParams({ period });
+      if (allTime) qs.set('all', '1');
       if (date) qs.set('date', date);
       const res = await fetch(
         `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(
@@ -100,8 +108,13 @@ export default function SuperAdminPage() {
 
   useEffect(() => {
     if (!selectedDashRestaurant) return;
-    void loadRestaurantDashboard(selectedDashRestaurant.id, dashPeriod, dashDate);
-  }, [selectedDashRestaurant, dashPeriod, dashDate, loadRestaurantDashboard]);
+    void loadRestaurantDashboard(
+      selectedDashRestaurant.id,
+      dashPeriod,
+      dashDate,
+      dashAllTime,
+    );
+  }, [selectedDashRestaurant, dashPeriod, dashDate, dashAllTime, loadRestaurantDashboard]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -221,10 +234,12 @@ export default function SuperAdminPage() {
     p: AnalyticsPeriod,
     rest?: AdminRestaurant,
     dateValue?: string,
+    allTime = false,
   ) {
     try {
       setError(null);
       const qs = new URLSearchParams({ period: p });
+      if (allTime) qs.set('all', '1');
       if (dateValue) qs.set('date', dateValue);
       const url = rest
         ? `${getApiBaseUrl()}/api/admin/restaurants/${encodeURIComponent(
@@ -550,6 +565,28 @@ export default function SuperAdminPage() {
                   <FileSpreadsheet className="h-3 w-3" /> All {p} .xlsx
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() =>
+                  void handleDownloadExcel(
+                    'yearly',
+                    undefined,
+                    `${new Date().getFullYear() - 1}-01-01`,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                title="Download previous year Excel report across all restaurants"
+              >
+                <FileSpreadsheet className="h-3 w-3" /> {new Date().getFullYear() - 1} .xlsx
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDownloadExcel('yearly', undefined, '', true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                title="Download all-time Excel report across all restaurants"
+              >
+                <FileSpreadsheet className="h-3 w-3" /> All Time .xlsx
+              </button>
             </div>
           </div>
           <div className="space-y-2.5">
@@ -572,6 +609,12 @@ export default function SuperAdminPage() {
                       }`}
                     >
                       {r.isPaused ? 'PAUSED' : 'ACTIVE'}
+                    </span>
+                    <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                      <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
+                      {r.averageRating != null
+                        ? `${r.averageRating.toFixed(1)} (${r.feedbackCount ?? 0})`
+                        : 'No ratings'}
                     </span>
                   </p>
                   <p className="text-xs text-stone-500">
@@ -670,15 +713,55 @@ export default function SuperAdminPage() {
               <input
                 type="date"
                 value={dashDate}
-                onChange={(e) => setDashDate(e.target.value)}
+                onChange={(e) => {
+                  setDashAllTime(false);
+                  setDashDate(e.target.value);
+                }}
                 className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs"
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setDashAllTime(false);
+                  setDashPeriod('yearly');
+                  setDashDate(`${new Date().getFullYear() - 1}-01-01`);
+                }}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                  !dashAllTime &&
+                  dashPeriod === 'yearly' &&
+                  dashDate === `${new Date().getFullYear() - 1}-01-01`
+                    ? 'border-stone-900 bg-stone-900 text-white'
+                    : 'border-stone-300 bg-white text-stone-700'
+                }`}
+              >
+                Last Year ({new Date().getFullYear() - 1})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDashDate('');
+                  setDashPeriod('yearly');
+                  setDashAllTime(true);
+                }}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                  dashAllTime
+                    ? 'border-stone-900 bg-stone-900 text-white'
+                    : 'border-stone-300 bg-white text-stone-700'
+                }`}
+              >
+                All Time
+              </button>
               {(['daily', 'monthly', 'yearly'] as AnalyticsPeriod[]).map((p) => (
                 <button
                   key={`dash-xlsx-${p}`}
                   type="button"
                   onClick={() =>
-                    void handleDownloadExcel(p, selectedDashRestaurant, dashDate)
+                    void handleDownloadExcel(
+                      p,
+                      selectedDashRestaurant,
+                      dashDate,
+                      dashAllTime,
+                    )
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold capitalize text-emerald-900 hover:bg-emerald-100"
                 >

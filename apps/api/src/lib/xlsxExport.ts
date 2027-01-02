@@ -282,6 +282,15 @@ function formatIstDateTime(date: Date): string {
   }).format(date);
 }
 
+export interface AdminRestaurantRatingRow {
+  name: string;
+  restaurantCode: string;
+  ordersCount: number;
+  revenue: number;
+  averageRating: number | null;
+  feedbackCount: number;
+}
+
 export function buildOrdersExcelBuffer(params: {
   reportTitle: string;
   period: AnalyticsPeriod;
@@ -290,6 +299,7 @@ export function buildOrdersExcelBuffer(params: {
   streaks?: CustomerStreak[];
   defaultRestaurantName?: string;
   defaultRestaurantCode?: string;
+  restaurantRatingsSummary?: AdminRestaurantRatingRow[];
 }): Buffer {
   const orderRows: CellValue[][] = params.orders.map((order) => {
     const restName = order.restaurant?.name ?? params.defaultRestaurantName ?? '';
@@ -315,6 +325,8 @@ export function buildOrdersExcelBuffer(params: {
       order.paymentStatus,
       order.orderStatus,
       Number(order.totalAmount.toFixed(2)),
+      order.feedbackRating != null ? `${order.feedbackRating} / 5` : 'Not Rated',
+      order.feedbackComment ?? '',
     ];
   });
 
@@ -335,10 +347,20 @@ export function buildOrdersExcelBuffer(params: {
       totalSpent: number;
       lastOrderAt: Date;
       modes: Set<string>;
+      ratingSum: number;
+      ratingCount: number;
+      latestComment: string;
     }
   >();
 
+  let totalRatingSum = 0;
+  let totalRatingCount = 0;
+
   for (const order of params.orders) {
+    if (order.feedbackRating != null) {
+      totalRatingSum += order.feedbackRating;
+      totalRatingCount += 1;
+    }
     if (order.orderStatus === 'CANCELLED') continue;
     const key = order.customerMobile.trim() || order.customerName;
     const existing = customerMap.get(key);
@@ -353,12 +375,22 @@ export function buildOrdersExcelBuffer(params: {
         totalSpent: order.totalAmount,
         lastOrderAt: order.createdAt,
         modes: new Set([modeLabel]),
+        ratingSum: order.feedbackRating ?? 0,
+        ratingCount: order.feedbackRating != null ? 1 : 0,
+        latestComment: order.feedbackComment ?? '',
       });
     } else {
       existing.ordersCount += 1;
       existing.adultsTotal += order.adultsCount;
       existing.childrenTotal += order.childrenCount;
       existing.totalSpent += order.totalAmount;
+      if (order.feedbackRating != null) {
+        existing.ratingSum += order.feedbackRating;
+        existing.ratingCount += 1;
+      }
+      if (order.feedbackComment) {
+        existing.latestComment = order.feedbackComment;
+      }
       if (order.createdAt > existing.lastOrderAt) {
         existing.lastOrderAt = order.createdAt;
         existing.name = order.customerName;
@@ -371,6 +403,10 @@ export function buildOrdersExcelBuffer(params: {
     .sort((a, b) => b.totalSpent - a.totalSpent)
     .map((c) => {
       const streak = streakByMobile.get(c.mobile);
+      const avgCustRating =
+        c.ratingCount > 0
+          ? `${(c.ratingSum / c.ratingCount).toFixed(1)} / 5`
+          : 'Not Rated';
       return [
         c.name,
         c.mobile,
@@ -382,6 +418,8 @@ export function buildOrdersExcelBuffer(params: {
         Array.from(c.modes).join(', '),
         streak ? streak.currentStreak : '',
         streak ? streak.totalVisits : c.ordersCount,
+        avgCustRating,
+        c.latestComment,
       ];
     });
 
@@ -389,6 +427,10 @@ export function buildOrdersExcelBuffer(params: {
   const cancelledCount = params.orders.filter(
     (o) => o.orderStatus === 'CANCELLED',
   ).length;
+  const overallAvgRating =
+    totalRatingCount > 0
+      ? `${(totalRatingSum / totalRatingCount).toFixed(2)} / 5`
+      : 'No ratings yet';
 
   const summaryRows: CellValue[][] = [
     ['Report', params.reportTitle],
@@ -405,10 +447,12 @@ export function buildOrdersExcelBuffer(params: {
     ['Total Adults Served', summary.totalAdults],
     ['Total Children Served', summary.totalChildren],
     ['Unique Customers', customerRows.length],
+    ['Average Restaurant Rating', overallAvgRating],
+    ['Total Feedback Responses', totalRatingCount],
     ['Generated At (IST)', formatIstDateTime(new Date())],
   ];
 
-  return buildXlsxWorkbook([
+  const sheets: XlsxSheet[] = [
     {
       name: 'Customer Orders',
       headers: [
@@ -427,6 +471,8 @@ export function buildOrdersExcelBuffer(params: {
         'Payment Status',
         'Order Status',
         'Total Amount',
+        'Customer Rating (★)',
+        'Feedback Comment',
       ],
       rows: orderRows,
     },
@@ -443,6 +489,8 @@ export function buildOrdersExcelBuffer(params: {
         'Payment Methods',
         'Current Streak',
         'Lifetime / Period Visits',
+        'Avg Customer Rating (★)',
+        'Latest Feedback',
       ],
       rows: customerRows,
     },
@@ -452,5 +500,29 @@ export function buildOrdersExcelBuffer(params: {
       rows: summaryRows,
       colWidths: [28, 40],
     },
-  ]);
+  ];
+
+  if (params.restaurantRatingsSummary && params.restaurantRatingsSummary.length > 0) {
+    sheets.push({
+      name: 'Restaurant Ratings',
+      headers: [
+        'Restaurant Name',
+        'Restaurant ID',
+        'Orders in Period',
+        'Revenue in Period',
+        'Average Rating (★)',
+        'Feedback Responses',
+      ],
+      rows: params.restaurantRatingsSummary.map((r) => [
+        r.name,
+        r.restaurantCode,
+        r.ordersCount,
+        Number(r.revenue.toFixed(2)),
+        r.averageRating != null ? `${r.averageRating.toFixed(2)} / 5` : 'No ratings yet',
+        r.feedbackCount,
+      ]),
+    });
+  }
+
+  return buildXlsxWorkbook(sheets);
 }

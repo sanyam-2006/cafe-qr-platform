@@ -264,12 +264,14 @@ ownerRouter.get('/export/excel', async (req, res) => {
   const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
   const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
   const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+  const allFlag = req.query.all === '1' || req.query.all === 'true';
 
   const { start, end } = resolveDateRange({
     period,
     date: dateStr,
     from: fromStr,
     to: toStr,
+    all: allFlag,
   });
 
   const [orders, streaks] = await Promise.all([
@@ -289,8 +291,11 @@ ownerRouter.get('/export/excel', async (req, res) => {
   const buffer = buildOrdersExcelBuffer({
     reportTitle: `${restaurant.name} (${restaurant.restaurantCode})`,
     period,
-    dateFilterLabel:
-      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    dateFilterLabel: allFlag
+      ? 'All Time'
+      : fromStr || toStr
+        ? `${fromStr || '...'} to ${toStr || '...'}`
+        : dateStr || '',
     orders,
     streaks,
     defaultRestaurantName: restaurant.name,
@@ -461,10 +466,19 @@ ownerRouter.patch(
       (parsed.data.orderStatus === 'COMPLETED' &&
         existing.paymentStatus === 'PAID');
 
+    const shouldPromptFeedback =
+      parsed.data.orderStatus === 'READY' ||
+      parsed.data.orderStatus === 'COMPLETED';
+
     const { updatedOrder, freedTable } = await prisma.$transaction(async (tx) => {
       const updatedOrder = await tx.order.update({
         where: { id: existing.id },
-        data: { orderStatus: parsed.data.orderStatus },
+        data: {
+          orderStatus: parsed.data.orderStatus,
+          ...(shouldPromptFeedback && !existing.feedbackPromptedAt
+            ? { feedbackPromptedAt: new Date() }
+            : {}),
+        },
         include: { items: true },
       });
 
@@ -760,6 +774,7 @@ ownerRouter.get('/analytics', async (req: AuthedRequest, res) => {
     date: typeof req.query.date === 'string' ? req.query.date : undefined,
     from: typeof req.query.from === 'string' ? req.query.from : undefined,
     to: typeof req.query.to === 'string' ? req.query.to : undefined,
+    all: req.query.all === '1' || req.query.all === 'true',
   });
 
   const orders = await prisma.order.findMany({
@@ -772,6 +787,66 @@ ownerRouter.get('/analytics', async (req: AuthedRequest, res) => {
   });
 
   res.json(buildAnalyticsSummary(orders, period));
+});
+
+ownerRouter.get('/feedback', async (req: AuthedRequest, res) => {
+  const [restaurant, ratedOrders] = await Promise.all([
+    prisma.restaurant.findUnique({
+      where: { id: req.owner!.restaurantId },
+      select: { name: true },
+    }),
+    prisma.order.findMany({
+      where: {
+        restaurantId: req.owner!.restaurantId,
+        feedbackRating: { not: null },
+      },
+      include: { items: true },
+      orderBy: [{ feedbackSubmittedAt: 'desc' }, { createdAt: 'desc' }],
+    }),
+  ]);
+
+  const distribution: Record<1 | 2 | 3 | 4 | 5, number> = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+  };
+  let sum = 0;
+
+  const responses = ratedOrders.map((o) => {
+    const stars = Math.min(5, Math.max(1, o.feedbackRating ?? 5)) as
+      | 1
+      | 2
+      | 3
+      | 4
+      | 5;
+    distribution[stars] += 1;
+    sum += stars;
+    return {
+      orderId: o.id,
+      invoiceNumber: getOrderInvoiceNumber(o, restaurant?.name),
+      tableNumber: o.tableNumber,
+      customerName: o.customerName,
+      customerMobile: o.customerMobile,
+      rating: stars,
+      comment: o.feedbackComment ?? null,
+      submittedAt: (o.feedbackSubmittedAt ?? o.updatedAt).toISOString(),
+      totalAmount: o.totalAmount,
+      itemsSummary: o.items.map((it) => `${it.quantity}× ${it.name}`).join(', '),
+    };
+  });
+
+  const totalResponses = responses.length;
+  const averageRating =
+    totalResponses > 0 ? Number((sum / totalResponses).toFixed(2)) : null;
+
+  res.json({
+    averageRating,
+    totalResponses,
+    distribution,
+    responses,
+  });
 });
 
 ownerRouter.get('/streaks', async (req: AuthedRequest, res) => {

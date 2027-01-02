@@ -29,6 +29,8 @@ export interface RestaurantBranding {
   razorpayAccountId?: string | null;
   isPaused?: boolean;
   pausedAt?: string | null;
+  averageRating?: number | null;
+  feedbackCount?: number;
 }
 
 export interface OwnerPayoutSettings {
@@ -93,6 +95,11 @@ export interface OrderDTO {
   etaMinutes: number | null;
   etaReadyAt: string | null;
   etaNote: string | null;
+  feedbackRating?: number | null;
+  feedbackComment?: string | null;
+  feedbackPromptedAt?: string | null;
+  feedbackSubmittedAt?: string | null;
+  feedbackClosedAt?: string | null;
   totalAmount: number;
   items: OrderItemDTO[];
   createdAt: string;
@@ -139,6 +146,31 @@ export interface AnalyticsSummaryDTO {
   topItems: TopMenuItemMetric[];
 }
 
+export interface FeedbackEntryDTO {
+  orderId: string;
+  invoiceNumber: string;
+  tableNumber: number;
+  customerName: string;
+  customerMobile: string;
+  rating: number;
+  comment: string | null;
+  submittedAt: string;
+  totalAmount: number;
+  itemsSummary: string;
+}
+
+export interface RestaurantFeedbackSummaryDTO {
+  averageRating: number | null;
+  totalResponses: number;
+  distribution: Record<1 | 2 | 3 | 4 | 5, number>;
+  responses: FeedbackEntryDTO[];
+}
+
+export type SessionClosedReason =
+  | 'SCAN_EXPIRED'
+  | 'FEEDBACK_TIMEOUT'
+  | 'FEEDBACK_SUBMITTED';
+
 export type TableScanState =
   | {
       state: 'AVAILABLE';
@@ -147,6 +179,8 @@ export type TableScanState =
       categories: MenuCategoryDTO[];
       items: MenuItemDTO[];
       streaks: CustomerStreakDTO[];
+      scanToken: string;
+      scanExpiresAt: string;
     }
   | {
       state: 'ACTIVE_SESSION';
@@ -164,6 +198,12 @@ export type TableScanState =
   | {
       state: 'PAUSED';
       restaurant: RestaurantBranding;
+      message: string;
+    }
+  | {
+      state: 'CLOSED';
+      restaurant: RestaurantBranding;
+      reason: SessionClosedReason;
       message: string;
     };
 

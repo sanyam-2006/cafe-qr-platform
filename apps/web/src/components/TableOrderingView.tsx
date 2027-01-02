@@ -26,10 +26,12 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import {
+  closeTableScanSession,
   createRazorpayUpiOrder,
   fetchOrderReceipt,
   getApiBaseUrl,
   getLastReceiptStorageKey,
+  getScanStorageKey,
   getSessionCookieName,
   getSessionStorageKey,
   placeCustomerOrder,
@@ -185,6 +187,7 @@ export function TableOrderingView({
   const [hasSavedReceipt, setHasSavedReceipt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [scanSecondsLeft, setScanSecondsLeft] = useState<number | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -198,11 +201,44 @@ export function TableOrderingView({
       try {
         setError(null);
         const storageKey = getSessionStorageKey(slug, tableNumber);
+        const scanKey = getScanStorageKey(slug, tableNumber);
         const cookieName = getSessionCookieName(slug, tableNumber);
         const savedSession =
           typeof window !== 'undefined' ? window.localStorage.getItem(storageKey) : null;
-        const result = await scanTableQr(slug, tableNumber, savedSession, 12000);
-        if (result.state === 'AVAILABLE' && savedSession && typeof window !== 'undefined') {
+        let savedScanToken: string | null = null;
+        if (typeof window !== 'undefined') {
+          try {
+            const rawScan = window.sessionStorage.getItem(scanKey);
+            if (rawScan) {
+              const parsed = JSON.parse(rawScan) as { scanToken?: string };
+              savedScanToken = parsed.scanToken ?? null;
+            }
+          } catch {
+            savedScanToken = null;
+          }
+        }
+        const result = await scanTableQr(
+          slug,
+          tableNumber,
+          savedSession,
+          12000,
+          savedScanToken,
+        );
+        if (result.state === 'AVAILABLE' && typeof window !== 'undefined') {
+          if (savedSession) {
+            window.localStorage.removeItem(storageKey);
+            document.cookie = `${cookieName}=; path=/; max-age=0`;
+          }
+          window.sessionStorage.setItem(
+            scanKey,
+            JSON.stringify({
+              scanToken: result.scanToken,
+              scanExpiresAt: result.scanExpiresAt,
+              closed: false,
+            }),
+          );
+        }
+        if (result.state === 'CLOSED' && typeof window !== 'undefined') {
           window.localStorage.removeItem(storageKey);
           document.cookie = `${cookieName}=; path=/; max-age=0`;
         }
@@ -230,6 +266,63 @@ export function TableOrderingView({
     [slug, tableNumber],
   );
 
+  // Enforce 10-minute auto-close on QR scan window if no order is placed
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!scanState || scanState.state !== 'AVAILABLE') {
+      setScanSecondsLeft(null);
+      return;
+    }
+
+    const scanKey = getScanStorageKey(slug, tableNumber);
+    const expiresAtMs = new Date(scanState.scanExpiresAt).getTime();
+
+    const checkRemaining = () => {
+      const rem = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
+      setScanSecondsLeft(rem);
+      if (rem <= 0) {
+        try {
+          window.sessionStorage.setItem(
+            scanKey,
+            JSON.stringify({
+              scanToken: scanState.scanToken,
+              scanExpiresAt: scanState.scanExpiresAt,
+              closed: true,
+            }),
+          );
+        } catch {
+          // ignore storage error
+        }
+        void closeTableScanSession(slug, tableNumber, scanState.scanToken);
+        setCheckoutOpen(false);
+        setRazorpaySheet(null);
+        setCart({});
+        setScanState({
+          state: 'CLOSED',
+          restaurant: scanState.restaurant,
+          reason: 'SCAN_EXPIRED',
+          message:
+            'Your 10-minute QR scan limit expired without placing an order. Please scan the table QR code at the café again.',
+        });
+        try {
+          window.close();
+        } catch {
+          // window.close may be blocked by mobile browsers
+        }
+        return true;
+      }
+      return false;
+    };
+
+    if (checkRemaining()) return;
+    const id = setInterval(() => {
+      if (checkRemaining()) {
+        clearInterval(id);
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [scanState, slug, tableNumber]);
+
   // When a customer switches to GPay/PhonePe on iOS/Android and returns, or waits for owner QR confirmation,
   // refresh state on focus/visibility and poll gently so they never stay stuck if OS paused WebSockets.
   const awaitingOwnerPayment =
@@ -255,16 +348,34 @@ export function TableOrderingView({
   }, [awaitingOwnerPayment, loadState]);
 
   useEffect(() => {
-    // Only fetch on mount if SSR didn't already supply data (or if localStorage has a session token SSR didn't see)
+    // Only fetch on mount if SSR didn't already supply data (or if localStorage/sessionStorage has an existing token SSR didn't see)
     if (!initialScanState) {
       void loadState();
       return;
     }
-    if (typeof window !== 'undefined' && initialScanState.state === 'RESERVED') {
-      const saved = window.localStorage.getItem(
-        getSessionStorageKey(slug, tableNumber),
-      );
-      if (saved) void loadState();
+    if (typeof window !== 'undefined') {
+      if (initialScanState.state === 'AVAILABLE') {
+        const scanKey = getScanStorageKey(slug, tableNumber);
+        const existingRaw = window.sessionStorage.getItem(scanKey);
+        if (existingRaw) {
+          void loadState();
+          return;
+        }
+        window.sessionStorage.setItem(
+          scanKey,
+          JSON.stringify({
+            scanToken: initialScanState.scanToken,
+            scanExpiresAt: initialScanState.scanExpiresAt,
+            closed: false,
+          }),
+        );
+      }
+      if (initialScanState.state === 'RESERVED') {
+        const saved = window.localStorage.getItem(
+          getSessionStorageKey(slug, tableNumber),
+        );
+        if (saved) void loadState();
+      }
     }
   }, [initialScanState, loadState, slug, tableNumber]);
 
@@ -310,7 +421,12 @@ export function TableOrderingView({
 
     socket.on(SOCKET_EVENTS.STREAK_UPDATED, (streaks: CustomerStreakDTO[]) => {
       setScanState((prev) => {
-        if (!prev || prev.state === 'RESERVED' || prev.state === 'PAUSED') {
+        if (
+          !prev ||
+          prev.state === 'RESERVED' ||
+          prev.state === 'PAUSED' ||
+          prev.state === 'CLOSED'
+        ) {
           return prev;
         }
         return { ...prev, streaks };
@@ -358,20 +474,27 @@ export function TableOrderingView({
     razorpayPaymentId?: string;
     razorpaySignature?: string;
   }) {
+    const activeScanToken =
+      scanState?.state === 'AVAILABLE' ? scanState.scanToken : undefined;
     const adultsCount = Math.min(50, Math.max(0, Number.parseInt(adultsInput || '0', 10) || 0));
     const childrenCount = Math.min(50, Math.max(0, Number.parseInt(childrenInput || '0', 10) || 0));
-    const result = await placeCustomerOrder(slug, tableNumber, {
-      customerName: customerName.trim(),
-      customerMobile: customerMobile.trim(),
-      adultsCount,
-      childrenCount,
-      paymentSource,
-      upiApp: paymentSource === 'ONLINE' ? upiApp : undefined,
-      razorpayOrderId: params.razorpayOrderId,
-      razorpayPaymentId: params.razorpayPaymentId,
-      razorpaySignature: params.razorpaySignature,
-      items: params.items,
-    });
+    const result = await placeCustomerOrder(
+      slug,
+      tableNumber,
+      {
+        customerName: customerName.trim(),
+        customerMobile: customerMobile.trim(),
+        adultsCount,
+        childrenCount,
+        paymentSource,
+        upiApp: paymentSource === 'ONLINE' ? upiApp : undefined,
+        razorpayOrderId: params.razorpayOrderId,
+        razorpayPaymentId: params.razorpayPaymentId,
+        razorpaySignature: params.razorpaySignature,
+        items: params.items,
+      },
+      activeScanToken,
+    );
 
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(
@@ -443,7 +566,12 @@ export function TableOrderingView({
       }
 
       // Online payment -> initiate Razorpay UPI order
-      const rzp = await createRazorpayUpiOrder(slug, tableNumber, items);
+      const rzp = await createRazorpayUpiOrder(
+        slug,
+        tableNumber,
+        items,
+        scanState.scanToken,
+      );
       if (rzp.mode === 'LIVE' && rzp.keyId) {
         const loaded = await loadRazorpayScript();
         if (!loaded || !window.Razorpay) {
@@ -600,15 +728,83 @@ export function TableOrderingView({
       {/* State 2: ACTIVE_SESSION restored on the same customer device */}
       {scanState.state === 'ACTIVE_SESSION' && (
         <LiveOrderTracker
+          slug={slug}
           restaurant={restaurant}
           order={scanState.order}
           streaks={scanState.streaks}
+          sessionToken={
+            typeof window !== 'undefined'
+              ? window.localStorage.getItem(getSessionStorageKey(slug, tableNumber)) || ''
+              : ''
+          }
+          onSessionClosed={(reason, message) => {
+            if (typeof window !== 'undefined') {
+              window.localStorage.removeItem(getSessionStorageKey(slug, tableNumber));
+              document.cookie = `${getSessionCookieName(slug, tableNumber)}=; path=/; max-age=0`;
+            }
+            setReceiptData(null);
+            setScanState({
+              state: 'CLOSED',
+              restaurant,
+              reason,
+              message,
+            });
+            try {
+              window.close();
+            } catch {
+              // ignore if browser blocks programmatic tab close
+            }
+          }}
         />
+      )}
+
+      {/* State 4: CLOSED session (10-min scan timeout, 1-min feedback idle, or feedback submitted) */}
+      {scanState.state === 'CLOSED' && (
+        <section className="rounded-3xl border border-stone-200 bg-white p-8 text-center shadow-sm">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-100 text-stone-700">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h2 className="mt-4 text-xl font-extrabold text-stone-900">
+            {scanState.reason === 'FEEDBACK_SUBMITTED'
+              ? 'Thank You! Session Closed'
+              : 'Session Closed Automatically'}
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
+            {scanState.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.close();
+              } catch {
+                // fallback message already shown
+              }
+            }}
+            className="mt-5 rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-extrabold text-white"
+          >
+            Close Tab
+          </button>
+          <p className="mt-3 text-[11px] text-stone-400">
+            If your browser keeps this tab open, you may safely close it now. To order
+            again, scan the Table #{tableNumber} QR code at the café.
+          </p>
+        </section>
       )}
 
       {/* State 3: AVAILABLE fresh menu & ordering */}
       {scanState.state === 'AVAILABLE' && (
         <>
+          {scanSecondsLeft !== null && (
+            <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900">
+              <span>Table #{tableNumber} Active Scan Window</span>
+              <span className="font-mono font-extrabold">
+                Closes in {Math.floor(scanSecondsLeft / 60)}:
+                {String(scanSecondsLeft % 60).padStart(2, '0')}
+              </span>
+            </div>
+          )}
+
           {hasSavedReceipt && (
             <button
               onClick={() => void handleOpenSavedReceipt()}

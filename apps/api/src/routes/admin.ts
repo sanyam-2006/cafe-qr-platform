@@ -13,18 +13,43 @@ export const adminRouter = Router();
 adminRouter.use(requireSuperAdmin);
 
 adminRouter.get('/restaurants', async (_req, res) => {
-  const restaurants = await prisma.restaurant.findMany({
-    orderBy: { createdAt: 'desc' },
-    include: {
-      _count: {
-        select: { tables: true, orders: true, menuItems: true },
+  const [restaurants, ratingStats] = await Promise.all([
+    prisma.restaurant.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: {
+          select: { tables: true, orders: true, menuItems: true },
+        },
       },
-    },
-  });
+    }),
+    prisma.order.groupBy({
+      by: ['restaurantId'],
+      where: { feedbackRating: { not: null } },
+      _avg: { feedbackRating: true },
+      _count: { feedbackRating: true },
+    }),
+  ]);
+
+  const ratingMap = new Map(
+    ratingStats.map((stat) => [
+      stat.restaurantId,
+      {
+        averageRating:
+          stat._avg.feedbackRating != null
+            ? Number(stat._avg.feedbackRating.toFixed(2))
+            : null,
+        feedbackCount: stat._count.feedbackRating,
+      },
+    ]),
+  );
 
   res.json({
     restaurants: restaurants.map((r) => ({
-      ...toRestaurantBranding(r),
+      ...toRestaurantBranding(
+        r,
+        false,
+        ratingMap.get(r.id) ?? { averageRating: null, feedbackCount: 0 },
+      ),
       counts: r._count,
     })),
   });
@@ -199,6 +224,7 @@ adminRouter.get('/restaurants/:restaurantId/analytics', async (req, res) => {
     date: typeof req.query.date === 'string' ? req.query.date : undefined,
     from: typeof req.query.from === 'string' ? req.query.from : undefined,
     to: typeof req.query.to === 'string' ? req.query.to : undefined,
+    all: req.query.all === '1' || req.query.all === 'true',
   });
 
   const orders = await prisma.order.findMany({
@@ -307,12 +333,14 @@ adminRouter.get('/restaurants/:restaurantId/export/excel', async (req, res) => {
   const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
   const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
   const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+  const allFlag = req.query.all === '1' || req.query.all === 'true';
 
   const { start, end } = resolveDateRange({
     period,
     date: dateStr,
     from: fromStr,
     to: toStr,
+    all: allFlag,
   });
 
   const [orders, streaks] = await Promise.all([
@@ -332,8 +360,11 @@ adminRouter.get('/restaurants/:restaurantId/export/excel', async (req, res) => {
   const buffer = buildOrdersExcelBuffer({
     reportTitle: `Admin Report — ${restaurant.name} (${restaurant.restaurantCode})`,
     period,
-    dateFilterLabel:
-      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    dateFilterLabel: allFlag
+      ? 'All Time'
+      : fromStr || toStr
+        ? `${fromStr || '...'} to ${toStr || '...'}`
+        : dateStr || '',
     orders,
     streaks,
     defaultRestaurantName: restaurant.name,
@@ -359,33 +390,98 @@ adminRouter.get('/export/excel', async (req, res) => {
   const dateStr = typeof req.query.date === 'string' ? req.query.date : undefined;
   const fromStr = typeof req.query.from === 'string' ? req.query.from : undefined;
   const toStr = typeof req.query.to === 'string' ? req.query.to : undefined;
+  const allFlag = req.query.all === '1' || req.query.all === 'true';
 
   const { start, end } = resolveDateRange({
     period,
     date: dateStr,
     from: fromStr,
     to: toStr,
+    all: allFlag,
   });
 
-  const orders = await prisma.order.findMany({
-    where: {
-      createdAt: end ? { gte: start, lte: end } : { gte: start },
-    },
-    include: {
-      items: true,
-      restaurant: {
-        select: { name: true, restaurantCode: true, currencySymbol: true },
+  const [orders, allRestaurants, ratingStats] = await Promise.all([
+    prisma.order.findMany({
+      where: {
+        createdAt: end ? { gte: start, lte: end } : { gte: start },
       },
-    },
-    orderBy: { createdAt: 'desc' },
+      include: {
+        items: true,
+        restaurant: {
+          select: { name: true, restaurantCode: true, currencySymbol: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.restaurant.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, name: true, restaurantCode: true },
+    }),
+    prisma.order.groupBy({
+      by: ['restaurantId'],
+      where: { feedbackRating: { not: null } },
+      _avg: { feedbackRating: true },
+      _count: { feedbackRating: true },
+    }),
+  ]);
+
+  const ratingMap = new Map(
+    ratingStats.map((stat) => [
+      stat.restaurantId,
+      {
+        averageRating:
+          stat._avg.feedbackRating != null
+            ? Number(stat._avg.feedbackRating.toFixed(2))
+            : null,
+        feedbackCount: stat._count.feedbackRating,
+      },
+    ]),
+  );
+
+  const restaurantPeriodStats = new Map<
+    string,
+    { ordersCount: number; revenue: number }
+  >();
+  for (const order of orders) {
+    if (order.orderStatus === 'CANCELLED') continue;
+    const prev = restaurantPeriodStats.get(order.restaurantId) ?? {
+      ordersCount: 0,
+      revenue: 0,
+    };
+    prev.ordersCount += 1;
+    prev.revenue += order.totalAmount;
+    restaurantPeriodStats.set(order.restaurantId, prev);
+  }
+
+  const restaurantRatingsSummary = allRestaurants.map((r) => {
+    const pStats = restaurantPeriodStats.get(r.id) ?? {
+      ordersCount: 0,
+      revenue: 0,
+    };
+    const rStats = ratingMap.get(r.id) ?? {
+      averageRating: null,
+      feedbackCount: 0,
+    };
+    return {
+      name: r.name,
+      restaurantCode: r.restaurantCode,
+      ordersCount: pStats.ordersCount,
+      revenue: pStats.revenue,
+      averageRating: rStats.averageRating,
+      feedbackCount: rStats.feedbackCount,
+    };
   });
 
   const buffer = buildOrdersExcelBuffer({
     reportTitle: 'Super Admin — All Restaurants Report',
     period,
-    dateFilterLabel:
-      fromStr || toStr ? `${fromStr || '...'} to ${toStr || '...'}` : dateStr || '',
+    dateFilterLabel: allFlag
+      ? 'All Time'
+      : fromStr || toStr
+        ? `${fromStr || '...'} to ${toStr || '...'}`
+        : dateStr || '',
     orders,
+    restaurantRatingsSummary,
   });
 
   res.setHeader(

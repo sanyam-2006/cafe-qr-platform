@@ -14,6 +14,7 @@ import {
   type MenuItemDTO,
   type OrderDTO,
   type RestaurantBranding,
+  type RestaurantFeedbackSummaryDTO,
 } from '@cafe-qr/shared';
 import {
   ArrowLeft,
@@ -30,6 +31,7 @@ import {
   Printer,
   QrCode,
   ReceiptText,
+  Star,
   Trash2,
   Unlock,
   Users,
@@ -51,8 +53,18 @@ import {
   type OwnerSession,
 } from '@/lib/ownerApi';
 
-type Tab = 'orders' | 'tables' | 'menu' | 'analytics' | 'streaks';
+type Tab = 'orders' | 'tables' | 'menu' | 'analytics' | 'streaks' | 'feedback';
 type OrderView = 'current' | 'completed' | 'all';
+
+function lastMonthAnchor(): string {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+function lastYearAnchor(): string {
+  return `${new Date().getFullYear() - 1}-01-01`;
+}
 
 interface OwnerNotificationItem {
   id: string;
@@ -94,6 +106,8 @@ export default function OwnerPortalPage() {
   const [analyticsDateFilter, setAnalyticsDateFilter] = useState<DateFilterParams>({});
   const [analytics, setAnalytics] = useState<AnalyticsSummaryDTO | null>(null);
   const [streaks, setStreaks] = useState<CustomerStreakDTO[]>([]);
+  const [feedbackSummary, setFeedbackSummary] =
+    useState<RestaurantFeedbackSummaryDTO | null>(null);
   const [customEta, setCustomEta] = useState<Record<string, string>>({});
 
   // Menu form + category filter
@@ -150,12 +164,13 @@ export default function OwnerPortalPage() {
       oDate: string,
       aFilter: DateFilterParams,
     ) => {
-      const [o, t, m, a, s] = await Promise.all([
+      const [o, t, m, a, s, fb] = await Promise.all([
         ownerWebApi.getOrders(token, oDate ? { date: oDate } : undefined),
         ownerWebApi.getTables(token),
         ownerWebApi.getMenu(token),
         ownerWebApi.getAnalytics(token, p, aFilter),
         ownerWebApi.getStreaks(token),
+        ownerWebApi.getFeedback(token),
       ]);
       setOrders(o.orders);
       setTables(t.tables);
@@ -163,6 +178,7 @@ export default function OwnerPortalPage() {
       setItems(m.items);
       setAnalytics(a);
       setStreaks(s.streaks);
+      setFeedbackSummary(fb);
     },
     [],
   );
@@ -223,6 +239,9 @@ export default function OwnerPortalPage() {
       void ownerWebApi
         .getAnalytics(session.token, period, analyticsDateFilter)
         .then(setAnalytics);
+      if (updated.feedbackSubmittedAt) {
+        void ownerWebApi.getFeedback(session.token).then(setFeedbackSummary);
+      }
     });
 
     socket.on(SOCKET_EVENTS.TABLE_UPDATED, (table: DiningTableDTO) => {
@@ -827,6 +846,13 @@ export default function OwnerPortalPage() {
             ['menu', 'Menu', Utensils],
             ['analytics', 'Dashboard Charts', BarChart3],
             ['streaks', 'Top Streaks', Flame],
+            [
+              'feedback',
+              feedbackSummary?.totalResponses
+                ? `Feedback (${feedbackSummary.averageRating ?? '-'}★)`
+                : 'Feedback',
+              Star,
+            ],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -1151,7 +1177,7 @@ export default function OwnerPortalPage() {
                                 }}
                                 className="rounded-xl border border-stone-300 px-3 py-2 text-xs font-bold text-stone-800"
                               >
-                                Mark Ready
+                                Order Being Served
                               </button>
                               <button
                                 type="button"
@@ -1552,23 +1578,79 @@ export default function OwnerPortalPage() {
                 <button
                   type="button"
                   onClick={() => setAnalyticsDateFilter({})}
-                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    !analyticsDateFilter.date && !analyticsDateFilter.all
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
                 >
                   Current
                 </button>
                 <button
                   type="button"
                   onClick={() => setAnalyticsDateFilter({ date: isoDateOffset(0) })}
-                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    analyticsDateFilter.date === isoDateOffset(0)
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
                 >
                   Today
                 </button>
                 <button
                   type="button"
                   onClick={() => setAnalyticsDateFilter({ date: isoDateOffset(-1) })}
-                  className="rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-bold"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    analyticsDateFilter.date === isoDateOffset(-1)
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
                 >
                   Yesterday
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriod('monthly');
+                    setAnalyticsDateFilter({ date: lastMonthAnchor() });
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    analyticsDateFilter.date === lastMonthAnchor() &&
+                    period === 'monthly'
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
+                >
+                  Last Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriod('yearly');
+                    setAnalyticsDateFilter({ date: lastYearAnchor() });
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    analyticsDateFilter.date === lastYearAnchor() &&
+                    period === 'yearly'
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
+                >
+                  Last Year ({new Date().getFullYear() - 1})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPeriod('yearly');
+                    setAnalyticsDateFilter({ all: true });
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${
+                    analyticsDateFilter.all
+                      ? 'border-stone-900 bg-stone-900 text-white'
+                      : 'border-stone-300 bg-white text-stone-800'
+                  }`}
+                >
+                  All Time
                 </button>
                 <input
                   type="date"
@@ -1602,6 +1684,104 @@ export default function OwnerPortalPage() {
             streaks={streaks}
             accentColor={restaurant.accentColor}
           />
+        )}
+
+        {/* FEEDBACK TAB */}
+        {tab === 'feedback' && (
+          <div className="space-y-5">
+            <div className="grid gap-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm md:grid-cols-2">
+              <div className="flex flex-col justify-center">
+                <p className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                  Overall Café Rating (All Customer Responses)
+                </p>
+                <div className="mt-2 flex items-baseline gap-3">
+                  <span className="text-4xl font-black text-stone-900">
+                    {feedbackSummary?.averageRating != null
+                      ? feedbackSummary.averageRating.toFixed(2)
+                      : '—'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-sm font-extrabold text-amber-600">
+                    <Star className="h-5 w-5 fill-amber-400 text-amber-500" /> / 5
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-semibold text-stone-500">
+                  Calculated from {feedbackSummary?.totalResponses ?? 0} submitted
+                  customer rating{(feedbackSummary?.totalResponses ?? 0) === 1 ? '' : 's'}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {([5, 4, 3, 2, 1] as const).map((star) => {
+                  const count = feedbackSummary?.distribution[star] ?? 0;
+                  const total = feedbackSummary?.totalResponses || 1;
+                  const pct = feedbackSummary?.totalResponses
+                    ? Math.round((count / total) * 100)
+                    : 0;
+                  return (
+                    <div key={star} className="flex items-center gap-2 text-xs">
+                      <span className="w-8 font-bold text-stone-700">{star}★</span>
+                      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+                        <div
+                          className="h-full rounded-full bg-amber-400"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="w-10 text-right font-semibold text-stone-500">
+                        {count}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!feedbackSummary || feedbackSummary.responses.length === 0 ? (
+              <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-500">
+                No customer ratings yet. When you mark an order as{' '}
+                <strong>Order Being Served</strong> (READY), customers see a 5-star
+                feedback prompt automatically.
+              </div>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {feedbackSummary.responses.map((fb) => (
+                  <div
+                    key={fb.orderId}
+                    className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <strong className="text-sm text-stone-900">
+                          {fb.customerName}
+                        </strong>{' '}
+                        <span className="text-xs text-stone-500">
+                          ({fb.customerMobile})
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-900">
+                        <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-600" />
+                        {fb.rating} / 5
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] font-semibold text-stone-500">
+                      Table #{fb.tableNumber} • Invoice No. {fb.invoiceNumber} •{' '}
+                      {formatCurrency(fb.totalAmount, restaurant.currencySymbol)} •{' '}
+                      {new Date(fb.submittedAt).toLocaleString('en-IN', {
+                        timeZone: 'Asia/Kolkata',
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}
+                    </p>
+                    <p className="mt-1.5 text-xs text-stone-600">{fb.itemsSummary}</p>
+                    {fb.comment && (
+                      <p className="mt-2 rounded-xl bg-stone-50 px-3 py-2 text-xs italic text-stone-800">
+                        &ldquo;{fb.comment}&rdquo;
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </main>
 

@@ -66,8 +66,12 @@ export function resolveDateRange(params: {
   date?: string;
   from?: string;
   to?: string;
+  all?: boolean;
   now?: Date;
 }): { start: Date; end?: Date } {
+  if (params.all) {
+    return { start: new Date(0) };
+  }
   const fromDate = parseLocalDate(params.from);
   const toDate = parseLocalDate(params.to);
 
