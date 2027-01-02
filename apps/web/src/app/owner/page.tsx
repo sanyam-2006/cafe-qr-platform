@@ -171,7 +171,11 @@ export default function OwnerPortalPage() {
   const [notifications, setNotifications] = useState<OwnerNotificationItem[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [popupOrder, setPopupOrder] = useState<OrderDTO | null>(null);
-  const [liveToast, setLiveToast] = useState<string | null>(null);
+  const [liveToast, setLiveToast] = useState<{
+    message: string;
+    tableNumber?: number;
+    orderId?: string;
+  } | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<OrderDTO | null>(null);
   const [accountPausedMsg, setAccountPausedMsg] = useState<string | null>(null);
 
@@ -234,9 +238,29 @@ export default function OwnerPortalPage() {
       setAnalytics(a);
       setStreaks(s.streaks);
       setFeedbackSummary(fb);
+
+      const availableTableNums = new Set(
+        t.tables.filter((tb) => tb.status === 'AVAILABLE').map((tb) => tb.tableNumber),
+      );
+      if (availableTableNums.size > 0) {
+        setNotifications((prev) =>
+          prev.filter((n) => !availableTableNums.has(n.order.tableNumber)),
+        );
+        setLiveToast((prev) =>
+          prev?.tableNumber != null && availableTableNums.has(prev.tableNumber)
+            ? null
+            : prev,
+        );
+      }
     },
     [],
   );
+
+  const clearTableNotifications = useCallback((tableNum: number) => {
+    setNotifications((prev) => prev.filter((n) => n.order.tableNumber !== tableNum));
+    setLiveToast((prev) => (prev?.tableNumber === tableNum ? null : prev));
+    setPopupOrder((prev) => (prev?.tableNumber === tableNum ? null : prev));
+  }, []);
 
   useEffect(() => {
     if (!session) return;
@@ -270,7 +294,11 @@ export default function OwnerPortalPage() {
       const title = `New Order • Table #${order.tableNumber}`;
       const body = `${order.customerName} (${order.adultsCount}A/${order.childrenCount}C) • ${payText} • ${formatCurrency(order.totalAmount, session.restaurant.currencySymbol)}`;
 
-      setLiveToast(`${title} — ${body}`);
+      setLiveToast({
+        message: `${title} — ${body}`,
+        tableNumber: order.tableNumber,
+        orderId: order.id,
+      });
       setPopupOrder(order);
       setNotifications((prev) => [
         {
@@ -291,6 +319,10 @@ export default function OwnerPortalPage() {
 
     socket.on(SOCKET_EVENTS.ORDER_UPDATED, (updated: OrderDTO) => {
       setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      if (updated.orderStatus === 'COMPLETED' || updated.orderStatus === 'CANCELLED') {
+        setNotifications((prev) => prev.filter((n) => n.order.id !== updated.id));
+        setLiveToast((prev) => (prev?.orderId === updated.id ? null : prev));
+      }
       void ownerWebApi
         .getAnalytics(session.token, period, analyticsDateFilter)
         .then(setAnalytics);
@@ -301,6 +333,9 @@ export default function OwnerPortalPage() {
 
     socket.on(SOCKET_EVENTS.TABLE_UPDATED, (table: DiningTableDTO) => {
       setTables((prev) => prev.map((t) => (t.id === table.id ? table : t)));
+      if (table.status === 'AVAILABLE') {
+        clearTableNotifications(table.tableNumber);
+      }
     });
 
     socket.on(SOCKET_EVENTS.MENU_UPDATED, () => {
@@ -333,7 +368,7 @@ export default function OwnerPortalPage() {
     return () => {
       socket.disconnect();
     };
-  }, [session, period, orderDate, analyticsDateFilter, refreshAll]);
+  }, [session, period, orderDate, analyticsDateFilter, refreshAll, clearTableNotifications]);
 
   const filteredOrders = useMemo(() => {
     const filtered = orders.filter((o) => {
@@ -569,12 +604,14 @@ export default function OwnerPortalPage() {
                       logoImageUrl: dataUrl,
                     });
                     persistSession({ ...session, restaurant: res.restaurant });
-                    setLiveToast('Café DP updated across website & customer QR menu!');
+                    setLiveToast({
+                      message: 'Café DP updated across website & customer QR menu!',
+                    });
                     setTimeout(() => setLiveToast(null), 4000);
                   } catch (err) {
-                    setLiveToast(
-                      err instanceof Error ? err.message : 'Failed to upload DP.',
-                    );
+                    setLiveToast({
+                      message: err instanceof Error ? err.message : 'Failed to upload DP.',
+                    });
                   } finally {
                     setDpUploading(false);
                   }
@@ -598,7 +635,9 @@ export default function OwnerPortalPage() {
                           logoImageUrl: null,
                         });
                         persistSession({ ...session, restaurant: res.restaurant });
-                        setLiveToast('Café DP removed (reverted to initials).');
+                        setLiveToast({
+                          message: 'Café DP removed (reverted to initials).',
+                        });
                         setTimeout(() => setLiveToast(null), 3000);
                       } finally {
                         setDpUploading(false);
@@ -1119,6 +1158,7 @@ export default function OwnerPortalPage() {
                       setOrders((prev) =>
                         prev.map((o) => (o.id === popupOrder.id ? res.order : o)),
                       );
+                      clearTableNotifications(popupOrder.tableNumber);
                       setPopupOrder(null);
                     }}
                     className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-bold text-red-700"
@@ -1157,7 +1197,7 @@ export default function OwnerPortalPage() {
 
       {liveToast && (
         <div className="bg-amber-400 px-6 py-2 text-xs font-extrabold text-stone-950">
-          {liveToast}
+          {liveToast.message}
         </div>
       )}
 
@@ -1415,6 +1455,7 @@ export default function OwnerPortalPage() {
                                       o.id === order.id ? res.order : o,
                                     ),
                                   );
+                                  clearTableNotifications(order.tableNumber);
                                 }}
                                 className="rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-700"
                               >
@@ -1521,6 +1562,9 @@ export default function OwnerPortalPage() {
                                   setOrders((prev) =>
                                     prev.map((o) => (o.id === order.id ? res.order : o)),
                                   );
+                                  if (res.order.orderStatus === 'COMPLETED') {
+                                    clearTableNotifications(order.tableNumber);
+                                  }
                                 }}
                                 className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white"
                               >
@@ -1646,6 +1690,7 @@ export default function OwnerPortalPage() {
                             setTables((prev) =>
                               prev.map((x) => (x.id === t.id ? res.table : x)),
                             );
+                            clearTableNotifications(t.tableNumber);
                           }}
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-amber-500 py-2 text-xs font-extrabold text-stone-950"
                         >
