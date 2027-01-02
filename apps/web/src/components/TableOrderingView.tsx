@@ -9,6 +9,7 @@ import {
   type DiningTableDTO,
   type OrderDTO,
   type PaymentSource,
+  type SessionClosedReason,
   type TableScanState,
 } from '@cafe-qr/shared';
 import {
@@ -32,6 +33,7 @@ import {
   createRazorpayUpiOrder,
   fetchOrderReceipt,
   getApiBaseUrl,
+  getClosedTabStorageKey,
   getLastReceiptStorageKey,
   getScanStorageKey,
   getSessionCookieName,
@@ -235,7 +237,42 @@ export function TableOrderingView({
         setError(null);
         const storageKey = getSessionStorageKey(slug, tableNumber);
         const scanKey = getScanStorageKey(slug, tableNumber);
+        const closedKey = getClosedTabStorageKey(slug, tableNumber);
         const cookieName = getSessionCookieName(slug, tableNumber);
+
+        if (!adminPreview && typeof window !== 'undefined') {
+          try {
+            const rawClosed = window.sessionStorage.getItem(closedKey);
+            if (rawClosed) {
+              const parsed = JSON.parse(rawClosed) as {
+                reason?: SessionClosedReason;
+                message?: string;
+                restaurant?: TableScanState['restaurant'];
+              };
+              const fallbackRest = parsed.restaurant ?? scanStateRef.current?.restaurant;
+              if (fallbackRest) {
+                setScanState({
+                  state: 'CLOSED',
+                  restaurant: fallbackRest,
+                  reason: parsed.reason ?? 'FEEDBACK_SUBMITTED',
+                  message:
+                    parsed.message ||
+                    'Your session has closed. You may close this tab now.',
+                });
+                setLoading(false);
+                try {
+                  window.close();
+                } catch {
+                  // browser may block script close
+                }
+                return;
+              }
+            }
+          } catch {
+            // ignore storage parse failure
+          }
+        }
+
         const savedSession =
           typeof window !== 'undefined' ? window.localStorage.getItem(storageKey) : null;
         let savedScanToken: string | null = null;
@@ -272,9 +309,21 @@ export function TableOrderingView({
             }),
           );
         }
-        if (result.state === 'CLOSED' && typeof window !== 'undefined') {
+        if (result.state === 'CLOSED' && !adminPreview && typeof window !== 'undefined') {
           window.localStorage.removeItem(storageKey);
           document.cookie = `${cookieName}=; path=/; max-age=0`;
+          try {
+            window.sessionStorage.setItem(
+              closedKey,
+              JSON.stringify({
+                reason: result.reason,
+                message: result.message,
+                restaurant: result.restaurant,
+              }),
+            );
+          } catch {
+            // ignore storage error
+          }
         }
         setScanState(result);
         setLoading(false);
@@ -321,6 +370,8 @@ export function TableOrderingView({
       const rem = Math.max(0, Math.ceil((expiresAtMs - Date.now()) / 1000));
       setScanSecondsLeft(rem);
       if (rem <= 0) {
+        const expiredMsg =
+          'Your QR session closed after 5 minutes without adding any item to your cart. Please scan the table QR code at the café again.';
         try {
           window.sessionStorage.setItem(
             scanKey,
@@ -329,6 +380,14 @@ export function TableOrderingView({
               scanExpiresAt: scanState.scanExpiresAt,
               hasCartActivity: false,
               closed: true,
+            }),
+          );
+          window.sessionStorage.setItem(
+            getClosedTabStorageKey(slug, tableNumber),
+            JSON.stringify({
+              reason: 'SCAN_EXPIRED',
+              message: expiredMsg,
+              restaurant: scanState.restaurant,
             }),
           );
         } catch {
@@ -342,8 +401,7 @@ export function TableOrderingView({
           state: 'CLOSED',
           restaurant: scanState.restaurant,
           reason: 'SCAN_EXPIRED',
-          message:
-            'Your QR session closed after 5 minutes without adding any item to your cart. Please scan the table QR code at the café again.',
+          message: expiredMsg,
         });
         try {
           window.close();
@@ -374,19 +432,32 @@ export function TableOrderingView({
       if (!scanState || scanState.state === 'CLOSED' || scanState.state === 'PAUSED') {
         return;
       }
-      if (scanState.state === 'AVAILABLE' && typeof window !== 'undefined') {
+      const geoMsg = `Thank you for visiting ${restNameForGeo}! You moved outside the ${restRadius}m café protection radius (${Math.round(distMeters)}m away), so this session closed safely. Visit again...`;
+      if (typeof window !== 'undefined') {
         try {
+          if (scanState.state === 'AVAILABLE') {
+            window.sessionStorage.setItem(
+              getScanStorageKey(slug, tableNumber),
+              JSON.stringify({
+                scanToken: scanState.scanToken,
+                scanExpiresAt: scanState.scanExpiresAt,
+                closed: true,
+              }),
+            );
+          }
           window.sessionStorage.setItem(
-            getScanStorageKey(slug, tableNumber),
+            getClosedTabStorageKey(slug, tableNumber),
             JSON.stringify({
-              scanToken: scanState.scanToken,
-              scanExpiresAt: scanState.scanExpiresAt,
-              closed: true,
+              reason: 'GEOFENCE_EXIT',
+              message: geoMsg,
+              restaurant: scanState.restaurant,
             }),
           );
         } catch {
           // ignore storage error
         }
+      }
+      if (scanState.state === 'AVAILABLE') {
         void closeTableScanSession(slug, tableNumber, scanState.scanToken);
       }
       setCheckoutOpen(false);
@@ -398,7 +469,7 @@ export function TableOrderingView({
         state: 'CLOSED',
         restaurant: scanState.restaurant,
         reason: 'GEOFENCE_EXIT',
-        message: `Thank you for visiting ${restNameForGeo}! You moved outside the ${restRadius}m café protection radius (${Math.round(distMeters)}m away), so this session closed safely. Visit again...`,
+        message: geoMsg,
       });
       try {
         window.close();
@@ -553,6 +624,21 @@ export function TableOrderingView({
   }, [awaitingOwnerPayment, loadState]);
 
   useEffect(() => {
+    // On refresh inside an already-closed browser tab, stay strictly CLOSED instead of re-opening Menu.
+    if (!adminPreview && typeof window !== 'undefined') {
+      try {
+        const closedRaw = window.sessionStorage.getItem(
+          getClosedTabStorageKey(slug, tableNumber),
+        );
+        if (closedRaw) {
+          void loadState();
+          return;
+        }
+      } catch {
+        // ignore storage error
+      }
+    }
+
     // Only fetch on mount if SSR didn't already supply data (or if localStorage/sessionStorage has an existing token SSR didn't see)
     if (!initialScanState) {
       void loadState();
@@ -560,6 +646,21 @@ export function TableOrderingView({
     }
     if (adminPreview) return;
     if (typeof window !== 'undefined') {
+      if (initialScanState.state === 'CLOSED') {
+        try {
+          window.sessionStorage.setItem(
+            getClosedTabStorageKey(slug, tableNumber),
+            JSON.stringify({
+              reason: initialScanState.reason,
+              message: initialScanState.message,
+              restaurant: initialScanState.restaurant,
+            }),
+          );
+        } catch {
+          // ignore storage error
+        }
+        return;
+      }
       if (initialScanState.state === 'AVAILABLE') {
         const scanKey = getScanStorageKey(slug, tableNumber);
         const existingRaw = window.sessionStorage.getItem(scanKey);
@@ -1021,6 +1122,14 @@ export function TableOrderingView({
               window.localStorage.removeItem(getSessionStorageKey(slug, tableNumber));
               window.sessionStorage.removeItem(getScanStorageKey(slug, tableNumber));
               document.cookie = `${getSessionCookieName(slug, tableNumber)}=; path=/; max-age=0`;
+              try {
+                window.sessionStorage.setItem(
+                  getClosedTabStorageKey(slug, tableNumber),
+                  JSON.stringify({ reason, message, restaurant }),
+                );
+              } catch {
+                // ignore storage error
+              }
             }
             setReceiptData(null);
             setScanState({

@@ -38,6 +38,10 @@ export function getScanStorageKey(slug: string, tableNumber: number): string {
   return `cafe_qr_scan:${slug}:${tableNumber}`;
 }
 
+export function getClosedTabStorageKey(slug: string, tableNumber: number): string {
+  return `cafe_qr_tab_closed:${slug}:${tableNumber}`;
+}
+
 export function getLastReceiptStorageKey(
   slug: string,
   tableNumber: number,
