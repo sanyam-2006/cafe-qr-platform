@@ -131,10 +131,34 @@ function launchPaymentAppDirectly(params: {
   upiUri?: string | null;
   qrDataUrl: string;
   upiApp: 'GPay' | 'PhonePe' | 'Paytm' | 'UPI';
+  isMerchantQr?: boolean;
 }): 'launched' | 'downloaded' {
   const os = detectMobileOs();
-  const deepLink = buildPaymentAppDeepLink(params.upiUri, params.upiApp, os);
 
+  // For personal savings UPI IDs (non-merchant QRs), NPCI blocks browser `intent://pay` web links
+  // after UPI PIN entry ("Payment Failed - technical error" in Amazon Pay / limit error in GPay).
+  // Save the QR image cleanly and open the payment app cleanly so user pays via Gallery Scan or UPI ID.
+  if (!params.isMerchantQr) {
+    downloadQrDataUrl(params.qrDataUrl);
+    if (typeof window !== 'undefined' && os !== 'other') {
+      const appHomeUrl =
+        params.upiApp === 'PhonePe'
+          ? 'phonepe://'
+          : params.upiApp === 'Paytm'
+            ? 'paytmmp://'
+            : params.upiApp === 'GPay'
+              ? os === 'ios'
+                ? 'tez://upi/pay'
+                : 'intent://#Intent;package=com.google.android.apps.nbu.paisa.user;end'
+              : null;
+      if (appHomeUrl) {
+        window.location.href = appHomeUrl;
+      }
+    }
+    return 'downloaded';
+  }
+
+  const deepLink = buildPaymentAppDeepLink(params.upiUri, params.upiApp, os);
   if (!params.upiUri) {
     downloadQrDataUrl(params.qrDataUrl);
   }
@@ -1532,8 +1556,32 @@ export function TableOrderingView({
                         )}
                       </p>
                       <p className="mt-0.5 text-[11px] text-stone-500">
-                        Amount is embedded inside this QR. Scan directly or send this QR image to {upiApp}.
+                        {razorpaySheet.rzp.isMerchantQr
+                          ? `Merchant QR — scan directly or tap Open ${upiApp} below.`
+                          : `Scan with camera or upload QR from Gallery in ${upiApp} and enter ${formatCurrency(razorpaySheet.rzp.totalAmount, restaurant.currencySymbol)}.`}
                       </p>
+                      {razorpaySheet.rzp.ownerUpiId && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                razorpaySheet.rzp.ownerUpiId || '',
+                              );
+                              setQrActionTip(
+                                `Copied UPI ID (${razorpaySheet.rzp.ownerUpiId})! Paste in ${upiApp} → Pay UPI ID and enter ${formatCurrency(razorpaySheet.rzp.totalAmount, restaurant.currencySymbol)}.`,
+                              );
+                            } catch {
+                              setQrActionTip(
+                                `UPI ID: ${razorpaySheet.rzp.ownerUpiId}`,
+                              );
+                            }
+                          }}
+                          className="mt-2 rounded-lg border border-stone-300 bg-white px-3 py-1 text-[11px] font-bold text-stone-800 hover:bg-stone-100"
+                        >
+                          Copy UPI ID: {razorpaySheet.rzp.ownerUpiId}
+                        </button>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
@@ -1549,20 +1597,23 @@ export function TableOrderingView({
                             upiUri: razorpaySheet.rzp.upiUri,
                             qrDataUrl: razorpaySheet.rzp.upiQrDataUrl,
                             upiApp,
+                            isMerchantQr: razorpaySheet.rzp.isMerchantQr,
                           });
                           if (outcome === 'downloaded') {
                             setQrActionTip(
-                              `QR saved! Open ${upiApp} → Scan any QR → Upload from gallery to pay ${amountText}, then tap "I Have Paid — Notify Owner".`,
+                              `QR saved! In ${upiApp}, choose Scan QR → Upload from gallery (or pay copied UPI ID) for ${amountText}, then tap "I Have Paid — Notify Owner".`,
                             );
                           } else {
                             setQrActionTip(
-                              `Opening ${upiApp} only... Complete payment of ${amountText}, return here, and tap "I Have Paid — Notify Owner".`,
+                              `Opening ${upiApp}... Complete payment of ${amountText}, return here, and tap "I Have Paid — Notify Owner".`,
                             );
                           }
                         }}
                         className="flex items-center justify-center rounded-2xl bg-blue-600 px-3 py-3 text-center text-xs font-extrabold text-white shadow"
                       >
-                        Open {upiApp} to Pay
+                        {razorpaySheet.rzp.isMerchantQr
+                          ? `Open ${upiApp} to Pay`
+                          : `Save QR & Open ${upiApp}`}
                       </button>
                       <button
                         type="button"
@@ -1594,6 +1645,7 @@ export function TableOrderingView({
                               upiUri: razorpaySheet.rzp.upiUri,
                               qrDataUrl: razorpaySheet.rzp.upiQrDataUrl,
                               upiApp: appOption,
+                              isMerchantQr: razorpaySheet.rzp.isMerchantQr,
                             });
                             setQrActionTip(
                               `Opening ${appOption} directly... After paying, tap "I Have Paid — Notify Owner".`,

@@ -761,7 +761,7 @@ export default function OwnerPortalPage() {
               </button>
             </div>
             <p className="mt-1 text-xs text-stone-500">
-              Customers scan your UPI QR (with total amount embedded) to pay directly.
+              For direct auto-filled amounts without GPay/Amazon Pay technical errors, upload a Business/Merchant QR (GPay Business, PhonePe Business, Paytm Business, BharatPe) or configure Razorpay keys. Personal UPI IDs work via static QR scan / manual amount entry.
             </p>
             <div className="mt-4 space-y-3">
               <input

@@ -820,5 +820,28 @@ describe('Table QR lock, guest Cash checkout, ETA, and release lifecycle', () =>
       },
       body: JSON.stringify({ logoImageUrl: null }),
     });
+
+    // 11. Personal UPI generates unencoded static QR without `am`, while signed Merchant QR is kept verbatim
+    const personalRzp = await fetch(
+      `${baseUrl}/api/public/restaurants/brew-haven/tables/6/razorpay-order`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-scan-token': freshJsonWithToken.scanToken,
+        },
+        body: JSON.stringify({ items: [{ menuItemId, quantity: 1 }] }),
+      },
+    );
+    assert.equal(personalRzp.status, 200);
+    const personalRzpJson = (await personalRzp.json()) as {
+      upiUri: string | null;
+      isMerchantQr: boolean;
+      ownerUpiId: string | null;
+    };
+    assert.equal(personalRzpJson.isMerchantQr, false);
+    assert.equal(personalRzpJson.ownerUpiId, 'brewhaven@okaxis');
+    assert.ok(personalRzpJson.upiUri?.includes('pa=brewhaven@okaxis'));
+    assert.ok(!personalRzpJson.upiUri?.includes('am='));
   });
 });

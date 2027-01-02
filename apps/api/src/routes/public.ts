@@ -343,59 +343,117 @@ publicRouter.get(
   },
 );
 
-function buildDynamicUpiUri(params: {
+function encodeUpiParams(entries: Array<[string, string]>): string {
+  return entries
+    .map(
+      ([k, v]) =>
+        `${encodeURIComponent(k)}=${encodeURIComponent(v).replace(/%40/g, '@')}`,
+    )
+    .join('&');
+}
+
+function buildUpiPaymentDetails(params: {
   ownerUpiId?: string | null;
   ownerUpiQrUrl?: string | null;
   restaurantName: string;
   tableNumber?: number;
   totalAmount?: number;
-}): string | null {
+}): { upiUri: string | null; isMerchantQr: boolean; directImageDataUrl: string | null } {
   const cleanName = params.restaurantName.replace(/[#&=?+]/g, ' ').trim();
   const cleanNote = params.tableNumber
     ? `Order at ${cleanName} Table ${params.tableNumber}`
     : `Payment to ${cleanName}`;
+  const rawQr = params.ownerUpiQrUrl?.trim() || '';
 
-  if (
-    params.ownerUpiQrUrl &&
-    params.ownerUpiQrUrl.trim().toLowerCase().startsWith('upi://pay')
-  ) {
-    const raw = params.ownerUpiQrUrl.trim();
-    const qIndex = raw.indexOf('?');
-    const search = qIndex >= 0 ? new URLSearchParams(raw.slice(qIndex + 1)) : new URLSearchParams();
-    search.delete('sign');
-    if (params.ownerUpiId && !search.get('pa')) {
-      search.set('pa', params.ownerUpiId);
-    }
-    if (!search.get('pn')) {
-      search.set('pn', cleanName);
-    }
-    if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
-      search.set('am', params.totalAmount.toFixed(2));
-    }
-    search.set('cu', 'INR');
-    search.set('tn', cleanNote);
-
-    const pairs: string[] = [];
-    search.forEach((value, key) => {
-      pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(value)}`);
-    });
-    return `upi://pay?${pairs.join('&')}`;
+  // 1. If the owner uploaded an actual QR image (data:image/... or image URL), preserve it verbatim
+  // rather than replacing it with an unverified synthetic personal-VPA QR.
+  if (rawQr && !rawQr.toLowerCase().startsWith('upi://pay')) {
+    const cleanVpa = params.ownerUpiId?.trim();
+    const fallbackUri = cleanVpa
+      ? `upi://pay?${encodeUpiParams([
+          ['pa', cleanVpa],
+          ['pn', cleanName],
+          ['cu', 'INR'],
+        ])}`
+      : null;
+    return {
+      upiUri: fallbackUri,
+      isMerchantQr: false,
+      directImageDataUrl: rawQr,
+    };
   }
 
-  if (!params.ownerUpiId) return null;
+  // 2. If the owner provided a decoded upi://pay QR payload
+  if (rawQr.toLowerCase().startsWith('upi://pay')) {
+    const qIndex = rawQr.indexOf('?');
+    const search =
+      qIndex >= 0 ? new URLSearchParams(rawQr.slice(qIndex + 1)) : new URLSearchParams();
+    const hasSign = Boolean(search.get('sign')?.trim());
+    const mc = search.get('mc')?.trim() || '';
+    const hasMerchantMc = Boolean(mc && mc !== '0000');
+    const isMerchantQr = hasSign || hasMerchantMc || Boolean(search.get('orgid')?.trim());
 
-  const entries: Array<[string, string]> = [
-    ['pa', params.ownerUpiId.trim()],
-    ['pn', cleanName],
-  ];
-  if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
-    entries.push(['am', params.totalAmount.toFixed(2)]);
+    // Never strip `sign` or alter a cryptographically signed NPCI Business QR!
+    if (hasSign) {
+      return {
+        upiUri: rawQr,
+        isMerchantQr: true,
+        directImageDataUrl: null,
+      };
+    }
+
+    const vpa = search.get('pa')?.trim() || params.ownerUpiId?.trim() || '';
+    const payeeName = search.get('pn')?.trim() || cleanName;
+    if (!vpa) {
+      return { upiUri: null, isMerchantQr: false, directImageDataUrl: null };
+    }
+
+    if (isMerchantQr) {
+      const merged = new URLSearchParams(search);
+      merged.set('pa', vpa);
+      merged.set('pn', payeeName);
+      if (typeof params.totalAmount === 'number' && params.totalAmount > 0) {
+        merged.set('am', params.totalAmount.toFixed(2));
+      }
+      merged.set('cu', 'INR');
+      merged.set('tn', cleanNote);
+      const entries: Array<[string, string]> = [];
+      merged.forEach((value, key) => entries.push([key, value]));
+      return {
+        upiUri: `upi://pay?${encodeUpiParams(entries)}`,
+        isMerchantQr: true,
+        directImageDataUrl: null,
+      };
+    }
+
+    // Unsigned personal UPI QR: omit `am`/`tn` so NPCI treats it as a valid static QR scan
+    // instead of blocking it as an unverified P2P web-intent with fixed amount.
+    return {
+      upiUri: `upi://pay?${encodeUpiParams([
+        ['pa', vpa],
+        ['pn', payeeName],
+        ['cu', 'INR'],
+      ])}`,
+      isMerchantQr: false,
+      directImageDataUrl: null,
+    };
   }
-  entries.push(['cu', 'INR'], ['tn', cleanNote]);
 
-  return `upi://pay?${entries
-    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&')}`;
+  // 3. Only a personal/plain UPI ID was configured: generate a clean static UPI QR (no unverified web-intent `am`)
+  const cleanVpa = params.ownerUpiId?.trim();
+  if (!cleanVpa) {
+    return { upiUri: null, isMerchantQr: false, directImageDataUrl: null };
+  }
+
+  return {
+    upiUri: `upi://pay?${encodeUpiParams([
+      ['pa', cleanVpa],
+      ['pn', cleanName],
+      ['cu', 'INR'],
+    ])}`,
+    isMerchantQr: false,
+    directImageDataUrl: null,
+  };
 }
 
 publicRouter.get('/restaurants/:slug/upi-qr.png', async (req, res) => {
@@ -407,17 +465,17 @@ publicRouter.get('/restaurants/:slug/upi-qr.png', async (req, res) => {
     return;
   }
 
-  const uri = buildDynamicUpiUri({
+  const upiDetails = buildUpiPaymentDetails({
     ownerUpiId: restaurant.ownerUpiId,
     ownerUpiQrUrl: restaurant.ownerUpiQrUrl,
     restaurantName: restaurant.name,
   });
-  if (!uri) {
+  if (!upiDetails.upiUri) {
     res.status(404).end();
     return;
   }
 
-  const buf = await QRCode.toBuffer(uri, { width: 240, margin: 1 });
+  const buf = await QRCode.toBuffer(upiDetails.upiUri, { width: 240, margin: 1 });
   res.setHeader('Content-Type', 'image/png');
   res.setHeader('Cache-Control', 'no-store');
   res.send(buf);
@@ -535,7 +593,7 @@ publicRouter.post(
       razorpayAccountId: restaurant.razorpayAccountId,
     });
 
-    const finalUpiUri = buildDynamicUpiUri({
+    const upiDetails = buildUpiPaymentDetails({
       ownerUpiId: restaurant.ownerUpiId,
       ownerUpiQrUrl: restaurant.ownerUpiQrUrl,
       restaurantName: restaurant.name,
@@ -543,13 +601,13 @@ publicRouter.post(
       totalAmount,
     });
 
-    let upiQrDataUrl: string | null = null;
-    if (finalUpiUri) {
-      upiQrDataUrl = await QRCode.toDataURL(finalUpiUri, {
+    let upiQrDataUrl: string | null = upiDetails.directImageDataUrl;
+    if (!upiQrDataUrl && upiDetails.upiUri) {
+      upiQrDataUrl = await QRCode.toDataURL(upiDetails.upiUri, {
         width: 260,
         margin: 1,
       });
-    } else if (restaurant.ownerUpiQrUrl) {
+    } else if (!upiQrDataUrl && restaurant.ownerUpiQrUrl) {
       upiQrDataUrl = restaurant.ownerUpiQrUrl;
     }
 
@@ -558,7 +616,9 @@ publicRouter.post(
       totalAmount,
       restaurantName: restaurant.name,
       upiQrDataUrl,
-      upiUri: finalUpiUri,
+      upiUri: upiDetails.upiUri,
+      isMerchantQr: upiDetails.isMerchantQr,
+      ownerUpiId: restaurant.ownerUpiId ?? null,
     });
   },
 );
